@@ -272,6 +272,14 @@ def _mock(system: str, user: str) -> LLMResult:
         text, note = _mock_topics(user)
     elif "[[LKB:INDEX]]" in system:
         text, note = _mock_index(user)
+    elif "[[LKB:PLAN]]" in system:
+        q = re.search(r"<question>(.*?)</question>", user, re.S).group(1)
+        ts = _terms(q)
+        half = max(1, len(ts) // 2)
+        asp = [{"label": " ".join(ts[:2]) or "question", "terms": ts[:half] or [q]}]
+        if ts[half:]:
+            asp.append({"label": " ".join(ts[half:half + 2]), "terms": ts[half:]})
+        text, note = _fence({"aspects": asp, "related": []}), "question terms split into two aspects"
     elif "[[LKB:NAVIGATE]]" in system and "<tree>" in user:
         text, note = _mock_tree_navigate(user)
     elif "[[LKB:NAVIGATE]]" in system:

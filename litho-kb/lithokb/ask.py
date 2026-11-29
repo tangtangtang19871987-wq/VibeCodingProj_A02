@@ -27,7 +27,7 @@ from .cards import Cards, _norm, grounding, is_public, slug, verify_evidence
 from .compiler import Compiler, new_run_id, parse_response
 from .store import KB, atomic_write, now
 
-PROMPT_VERSION = "lkb-ask/3"
+PROMPT_VERSION = "lkb-ask/4"
 MAX_CARDS, MAX_SECTIONS = 12, 8
 
 NAV_SYSTEM = """[[LKB:NAVIGATE]]
@@ -177,7 +177,24 @@ class Navigator:
         tree = PI.knowledge_tree(self.kb, self.cards, readers, conditions)
         H = PI.Handles(tree)
         H.show_forms = self.features.get("types", True)
+        # query plan: aspects with bilingual vocabulary, each searched on its own (fixes vocabulary mismatch)
+        self.plan, self.aspects = None, []
+        if self.features.get("aspects", bool(qc.get("aspects", True))):
+            from . import queryplan as QP
+            self.plan = QP.plan(self.kb, self.comp, run, cfg, question, tree)
+            mark(run, "navigate", "plan", aspects=len(self.plan.get("aspects", [])), cached=bool(self.plan.get("cached")))
+            if not self.plan.get("fallback"):
+                self.aspects = QP.aspect_sections(self.kb, tree, self.plan, int(qc.get("aspect_per", 3)))
         hints = self.hints(tree, H, question, readers)
+        if self.aspects:
+            shown = {ln.split(" ", 1)[0] for ln in hints}  # handles already suggested by the plain word match
+            for a in self.aspects:
+                for k in a["keys"]:
+                    if H.get(k) not in shown:
+                        shown.add(H.get(k))
+                        par = tree.nodes[k]["parent"]
+                        hints.append(tree.line(k, H.get(k), 0, forms=H.show_forms) +
+                                     f"   ← aspect \"{a['label']}\" ({tree.nodes[par]['title'][:30] if par else ''})")
         system = PI.NAV_SYSTEM % (MAX_CARDS, MAX_SECTIONS)
         roots = [r for r in tree.roots() if r != "t" or self.features.get("themes", True)]
         view0, _ = tree.render(roots, H, budget)
@@ -270,6 +287,22 @@ class Navigator:
         g.add_conditional_edges("decide", lambda st: END if st["done"] else "open", {"open": "open", END: END})
         g.add_edge("open", "decide")
         g.compile().invoke({"round": 0, "view": view0}, config={"recursion_limit": 4 * max_rounds + 4})
+        # aspect coverage: every aspect of the question gets at least one of its best sections read
+        filled = 0
+        for a in self.aspects:
+            if filled >= int(qc.get("aspect_fill", 4)):
+                break
+            if any(any(x["path"] == tree.nodes[k]["path"] and x["node"] == tree.nodes[k]["node"] for x in secs)
+                   for k in a["keys"]):
+                continue
+            nd = tree.nodes[a["keys"][0]] if a["keys"] else None
+            if nd is None:
+                continue
+            secs.append({"path": nd["path"], "node": nd["node"], "title": nd["title"],
+                         "lines": f"{nd['start']}-{nd['end']}", "why": f"aspect coverage: {a['label']}"})
+            filled += 1
+        if filled:
+            mark(run, "navigate", "aspect_fill", sections=filled)
         # evidence expansion: sections that ground relevant entity-graph facts are read even when the navigator
         # did not pick them (observed: the needed section was offered as a hint but not chosen); at most 3 extra
         if self.features.get("expand_facts", True):
@@ -303,6 +336,11 @@ class Navigator:
                 "units": [{"anchor": u["anchor"], "type": u["type_label"], "forms": u["forms"],
                            "sections": [o["section"] for o in u["occurrences"]]} for u in getattr(self, "last_units", [])],
                 "facts": getattr(self, "last_facts", [])[:30],
+                "plan": ({"aspects": [{**a, "sections": next((x["keys"] for x in self.aspects if x["label"] == a["label"]), [])}
+                                      for a in self.plan.get("aspects", [])],
+                          "related": self.plan.get("related", []), "cached": bool(self.plan.get("cached")),
+                          "fallback": bool(self.plan.get("fallback"))} if self.plan else None),
+                "aspect_filled": filled,
                 "_visible": list(tree.visible_cards)}
 
 
