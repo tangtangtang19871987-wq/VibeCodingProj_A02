@@ -227,6 +227,46 @@ class TestEngine(KCBase):
         self.assertEqual(len(Engine(self.kb, include_proposed=True).laws), 1)
 
 
+class TestReadThenWriteAgreement(KCBase):
+    def v(self, raw):
+        r = O.validate({**raw, "source": "extracted"}, self.reg, self.kb)
+        self.assertTrue(r["ok"], r["errors"])
+        return r["object"]
+
+    def test_agreement_conflicts_and_unconfirmed(self):
+        from lithokb.kc.formalize import Formalizer
+        law = lambda e: self.v({"kind": "law", "expr": e, "evidence": ev("R = k1 · λ / NA", "5")})  # noqa: E731
+        eff = lambda p: self.v({"kind": "effect", "predicate": p, "args": ["lambda", "R"],  # noqa: E731
+                                "evidence": ev("The resolution is given by", "5")})
+        val = self.v({"kind": "value", "symbol": "lambda", "value": 13.5, "unit": "nm", "scope": {"technology": "EUV"},
+                      "evidence": ev("EUV uses a wavelength of 13.5 nm.", "15")})
+        samples = [[law("R = k1 * lambda / NA"), eff("decreases"), val],
+                   [law("R = k1 * lambda / NA"), eff("increases")],
+                   [law("R = lambda * k1 / NA"), eff("increases")]]  # reordered: the same law
+        acc, amb, unc = Formalizer._agree(samples, 3)
+        self.assertEqual([(o["kind"], o["agreement"]) for o in acc], [("law", "3/3")])
+        self.assertEqual(sorted((o["predicate"], o["agreement"]) for o in amb), [("decreases", "1/3"), ("increases", "2/3")])
+        self.assertTrue(all(o["ambiguous"] and len(o["variants"]) == 2 for o in amb))
+        self.assertEqual([(o["kind"], o["agreement"], o["confirmed"]) for o in unc], [("value", "1/3", False)])  # kept
+
+    def test_formalize_runs_read_then_write_k_times(self):
+        from lithokb.cards import Cards
+        from lithokb.compiler import Compiler
+        from lithokb.kc.formalize import Formalizer
+        cards = Cards(self.kb)
+        f = Formalizer(self.kb, Compiler(self.kb, cards))
+        r = f.run("admin", {**self.kb.config["llm"], "backend": "mock"}, ["opt/basics.md"])
+        self.assertEqual((r["samples"], r["two_pass"]), (3, True))
+        self.assertGreaterEqual(r["accepted"], 2)  # R = ..., DOF = ... (mock proposes the equations it sees)
+        laws = [o for o in O.load_all(self.kb, "proposed") if o["kind"] == "law"]
+        self.assertTrue(laws and all(o["agreement"] == "3/3" for o in laws))
+        run = Compiler(self.kb, cards).trace(f.kb.root and __import__("json").loads(
+            next((self.kb.root / "compiled" / "kc").glob("*.json")).read_text())["run"])["run"]
+        nodes = [g["node"] for g in run["graph"] if g["graph"] == "formalize"]
+        self.assertEqual(nodes.count("read"), 3)
+        self.assertIn("agree", nodes)
+
+
 class TestAskIntegration(KCBase):
     def test_question_with_numbers_is_computed_and_reaches_the_answer_prompt(self):
         from test_lkb import user

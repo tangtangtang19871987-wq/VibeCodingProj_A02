@@ -45,6 +45,16 @@ source sections with formulas, values, constraints (detected deterministically)
 `sum(...)` for sums over evaluation points, declared operators and one relation. No implicit products and no
 `eval`: anything outside the grammar gets an exact error message that the model can correct.
 
+**Read first, then write; several independent readings** (after "The Format Tax" and VeriMed, both 2026). The
+model first writes plain-language notes on every formula, value, constraint and effect: directions are rewritten
+step by step into "when X increases, Y …", letters are mapped to their meaning here, requirements are told apart
+from typical values, thresholds and ranges. No JSON is requested in this pass. A second call turns text plus notes
+into objects. The read → write pipeline runs K times independently (`kc.samples`, default 3). Each object
+records its agreement ("3/3", "2/3", "1/3"); conflicts on the same target (opposite directions for one pair of
+quantities, different values for one symbol and scope) are flagged `ambiguous` with all variants for review.
+Objects only one reading proposed are kept as *unconfirmed*: the readings differ mostly in what they pick, so
+silence is not disagreement.
+
 **The registry grows under control** (`kc/registry.py`, `registry_default.json`). A new symbol must have an
 existing kind. Its name and every alias must not already name another symbol, which is the "is there already an
 equivalent?" check. An object may not re-declare an existing name with a different meaning. Scope keys are
@@ -126,6 +136,36 @@ Three more hazards were found only because the knowledge was formal:
   other's opposite. An EUV wavelength could have entered an ArF calculation. Fix: canonical scope keys.
 - **Requirements recorded as values.** "EPE = 5 nm" was recorded for what is a specification limit (EPE ≤ 5 nm).
   This one was caught in review, not by the engine.
+
+**Read first, then write; independent readings (ablation, whole corpus, from empty stores, default registry).**
+"Law-checkable effects" are stated effects on pairs that the approved Rayleigh / DOF / NA laws decide; the
+direction is scored against the derivative.
+
+| Configuration | Objects | Ambiguous | Law-checkable effects | Contradict the formulas | Direction accuracy | Cost |
+|---|---|---|---|---|---|---|
+| v3: write JSON directly, 1 reading | 79 | 0 | 4 | 2 (λ, k1 vs R) | 0.50 | $0.017 |
+| read → write, 1 reading | 168 | 4 | 7 | 1 | 0.86 | $0.042 |
+| write directly, 3 readings | 138 | 8 | 7 | 4 | 0.43 | $0.050 |
+| **read → write, 3 readings** | **255** | **15** | **9** | **1 (caught by the engine)** | **0.89** | $0.142 |
+
+Findings:
+
+- **The reading pass is what fixes the misreading.** "Shortening the wavelength improves resolution" was misread
+  in every earlier pass. It is read correctly with the reading pass (λ and k1 both raise R), and the number of
+  objects doubles. A format instruction in the same call as the reading hurts the reading.
+- **A vote amplifies consistent errors.** Without the reading pass, three independent readings agreed 3/3 on the
+  wrong direction for both λ and k1. Disagreement signals ambiguity, but agreement does not signal correctness.
+- **Strict majority voting destroys recall.** The readings differ mainly in what they extract: 97 of 121 distinct
+  objects appeared in only one of three readings. Keeping unconfirmed objects with their agreement, and flagging
+  only real conflicts, gives the largest store. With three readings, the key sentence was flagged ambiguous
+  (2 correct, 1 wrong) instead of entering silently.
+- **The remaining misreading was caught by the engine.** "EUV shortened the wavelength, but stochastic effects
+  became prominent" was read as "λ lowers R" in one reading of three. Scoring the ablation also exposed an
+  engine defect: a scoped duplicate of the Rayleigh law narrowed the derived effects, so this contradiction was
+  first missed. The fix is to compose with the least restricted law first.
+- **Caveat.** The law-checkable set is small (4–9 effects). These numbers show the mechanism working on the
+  sentences that matter here, not an accuracy estimate. The planned error-injection benchmark is the proper
+  measurement.
 
 **Review.** An engine-assisted provisional review (by the assistant, recorded in each object's history) approved
 60 objects and rejected 19, each with a stated reason. Approved: 7 laws, 12 values, 28 effects and 13 constraints.

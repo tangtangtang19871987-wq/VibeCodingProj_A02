@@ -199,6 +199,10 @@ def _openrouter(cfg: dict, system: str, user: str) -> LLMResult:
         detail = e.read().decode("utf-8", "replace")[:800]
         if e.code in (429, 500, 502, 503, 504):
             raise TransientLLMError(f"openrouter HTTP {e.code}: {detail}") from e
+        if e.code == 400 and effort == "none" and "reasoning is mandatory" in detail.lower():
+            # observed: after the watchdog stepped down to "none", an endpoint refused to disable reasoning;
+            # retry once with the smallest effort instead of failing the call
+            return _openrouter({**cfg, "openrouter_reasoning": "minimal"}, system, user)
         raise LLMError(f"openrouter HTTP {e.code}: {detail}") from e
     except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
         raise TransientLLMError(f"openrouter connection error / stalled > {stall}s: {e}") from e
@@ -272,6 +276,8 @@ def _mock(system: str, user: str) -> LLMResult:
         text, note = _mock_topics(user)
     elif "[[LKB:INDEX]]" in system:
         text, note = _mock_index(user)
+    elif "[[LKB:READ]]" in system:
+        text, note = "1. (mock) the sections were read; no further notes.", "reading notes"
     elif "[[LKB:FORMALIZE]]" in system:
         text, note = _mock_formalize(user), "equations found in numbered lines"
     elif "[[LKB:PLAN]]" in system:

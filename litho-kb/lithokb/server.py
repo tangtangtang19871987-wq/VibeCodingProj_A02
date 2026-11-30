@@ -257,7 +257,11 @@ def make_handler(app: App):
                 A.require(user, "reviewer")
                 e = Engine(kb, include_proposed=True)
                 r = e.reason()
-                return self._json({"consistency": e.consistency(), "conflicts": r["conflicts"],
+                from .kc.formalize import _summary
+                amb = [{"id": o["id"], "object": _summary(o), "agreement": o.get("agreement", ""),
+                        "quote": ((o.get("evidence") or [{}])[0].get("quote") or "")[:80]}
+                       for o in KO.load_all(kb, "proposed") if o.get("ambiguous")]
+                return self._json({"consistency": e.consistency(), "conflicts": r["conflicts"], "ambiguous": amb,
                                    "constraint_conflicts": e.constraint_conflicts(),
                                    "tradeoffs": r["tradeoffs"], "blocked": r["blocked"], "pending": r["pending"]})
             o = KO.get(kb, parts[1])

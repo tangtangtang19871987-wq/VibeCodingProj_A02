@@ -1342,7 +1342,9 @@ routes['compute'] = async () => {
   const rev = can('reviewer');
   const objs = d.objects || [];
   const row = o => { const e = (o.evidence || [])[0] || {};
-    return `<tr><td class="mono small">${esc(o.id)}</td><td>${esc(o.kind)}</td><td class="mono">${esc(kcWhat(o))}</td><td class="small">${o.scope && Object.keys(o.scope).length ? esc(JSON.stringify(o.scope)) : ''}</td>
+    const flag = (o.ambiguous ? ` <span class="badge b-rejected" title="${esc((o.variants || []).map(v => v.object + ' (' + v.readings + ')').join(' vs '))}">ambiguous</span>` : '') +
+      (o.agreement ? ` <span class="badge ${o.confirmed === false ? 'b-in_review' : 'b-published'}" title="independent readings that proposed it">${esc(o.agreement)}</span>` : '');
+    return `<tr><td class="mono small">${esc(o.id)}</td><td>${esc(o.kind)}</td><td class="mono">${esc(kcWhat(o))}${flag}${o.ambiguous ? `<div class="small muted">readings disagree: ${esc((o.variants || []).map(v => v.object + ' ×' + v.readings).join(' vs '))}</div>` : ''}</td><td class="small">${o.scope && Object.keys(o.scope).length ? esc(JSON.stringify(o.scope)) : ''}</td>
       <td class="small">${e.path ? docLink(e.path, 'L=' + String(e.found_lines || e.lines || '').split('-')[0], esc(e.path) + ':' + esc(e.found_lines || e.lines || '')) + ' <span class="muted">' + esc(e.check || '') + '</span><br><span class="muted">“' + esc((e.quote || '').slice(0, 80)) + '”</span>' : ''}</td>
       <td>${esc(o.status)}${rev && o.status === 'proposed' ? ` <button data-kc="${esc(o.id)}" data-v="approve">Approve</button> <button data-kc="${esc(o.id)}" data-v="reject">Reject</button>` : ''}</td></tr>`; };
   const s = d.summary || {};
@@ -1365,6 +1367,7 @@ routes['compute'] = async () => {
     $('#kcrev').innerHTML = `<p><b>Contradict the formulas</b> (${c.contradict.length}): ${c.contradict.map(x => `<span class="mono">${esc(x.atom)}</span> <span class="muted">[${esc(x.stated)}] ${esc(x.derivative || '')}</span>`).join('; ') || 'none'}</p>
       <p><b>Cause and effect swapped</b> (${c.reversed.length}): ${c.reversed.map(x => `<span class="mono">${esc(x.atom)}</span> <span class="muted">${esc(x.note)}</span>`).join('; ') || 'none'}</p>
       <p><b>Agree with the formulas</b> (${c.agree.length}): ${c.agree.map(x => `<span class="mono">${esc(x.atom)}</span>`).join(', ') || 'none'}</p>
+      <p><b>Ambiguous — the independent readings disagree</b> (${(r.ambiguous || []).length}): ${(r.ambiguous || []).map(x => `<span class="mono">${esc(x.object)}</span> <span class="muted">${esc(x.agreement)} · ${esc(x.quote)}</span>`).join('; ') || 'none'}</p>
       <p><b>Conflicting constraints</b> (${r.constraint_conflicts.length}): ${r.constraint_conflicts.map(x => esc(x.exprs.join(' vs '))).join('; ') || 'none'}</p>
       <p><b>Derived trade-offs</b>: ${r.tradeoffs.map(t => `<span class="mono">${esc(t.id)}</span>`).join(', ') || 'none'}</p>
       <p><b>Blocked conclusions</b> (${r.blocked.length}): ${r.blocked.slice(0, 8).map(b => esc(b.conclusion + ' — ' + b.reason)).join('; ') || 'none'}</p>`; } catch (e) { $('#kcrev').textContent = e.message; } }

@@ -228,7 +228,9 @@ class Engine:
                         best = (e, path)
                     continue
                 for s in e.free_symbols:
-                    for law in self.laws:
+                    # the least restricted law first: a scoped duplicate (observed: R = k1*lambda/NA scoped to
+                    # "optical lithography") must not narrow conclusions the unscoped law supports
+                    for law in sorted(self.laws, key=lambda l_: (len(l_.get("scope") or {}), l_["id"])):
                         if law["defines"] == str(s) and law["id"] not in path:
                             _, rhs = self.sp_law(law)
                             nxt.append((e.subs(s, rhs), path + [law["id"]]))

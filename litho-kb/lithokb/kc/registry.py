@@ -103,7 +103,7 @@ class Registry:
 
     def unit(self, u: str):
         """(factor to SI, Dim) for a unit string; '' means dimensionless."""
-        u = (u or "1").strip().replace("²", "^2")
+        u = str(u if u not in (None, "") else "1").strip().replace("²", "^2")
         if u not in self.data["units"]:
             raise ExprError(f"unknown unit {u!r}")
         f, d = self.data["units"][u]

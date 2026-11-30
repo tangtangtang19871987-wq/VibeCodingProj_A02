@@ -69,7 +69,8 @@ def _kc(kb, cards, me, args):
         A.require(me, "admin")
         from .compiler import llm_config
         return _out(Formalizer(kb, Compiler(kb, cards)).run(me["name"], llm_config(kb, args.backend, args.model),
-                                                            a or None, args.force, args.limit), args)
+                                                            a or None, args.force, args.limit, args.samples,
+                                                            False if args.one_pass else None), args)
     if op == "list":
         rows = KO.load_all(kb, args.kc_status, args.kind)
         if args.json:
@@ -79,7 +80,8 @@ def _kc(kb, cards, me, args):
                                           ("not " if o.get("negated") else "") + f"{o.get('predicate')}({', '.join(o.get('args', []))})"
                                           if o["kind"] == "effect" else o.get("name", ""))
             ev = o.get("evidence") or [{}]
-            print(f"{o['id']}  {o['status']:<8} {o['kind']:<10} {what}  {o.get('scope') or ''}  [{ev[0].get('path', '')}:{ev[0].get('lines', '')} {ev[0].get('check', '')}]")
+            flags = (f" [{o['agreement']}]" if o.get("agreement") else "") + (" [AMBIGUOUS]" if o.get("ambiguous") else "")
+            print(f"{o['id']}  {o['status']:<8} {o['kind']:<10} {what}{flags}  {o.get('scope') or ''}  [{ev[0].get('path', '')}:{ev[0].get('lines', '')} {ev[0].get('check', '')}]")
         return None
     if op == "show":
         o = KO.get(kb, a[0] if a else "")
@@ -98,6 +100,7 @@ def _kc(kb, cards, me, args):
         e = Engine(kb, include_proposed=True)
         r = e.reason()
         return _out({"consistency": e.consistency(), "conflicts": r["conflicts"],
+                     "ambiguous": [o["id"] for o in KO.load_all(kb, "proposed") if o.get("ambiguous")],
                      "constraint_conflicts": e.constraint_conflicts(), "tradeoffs": [t["id"] for t in r["tradeoffs"]],
                      "blocked": r["blocked"], "pending": r["pending"]}, args)
     if op == "registry":
@@ -288,6 +291,8 @@ def main(argv=None) -> None:
     s.add_argument("--status", dest="kc_status", help="list: proposed|approved|rejected")
     s.add_argument("--kind", help="list: law|value|effect|constraint|rule")
     s.add_argument("--preview", action="store_true", help="q / review: include proposed objects (reviewer preview)")
+    s.add_argument("--samples", type=int, help="formalize: independent readings per document (default kc.samples = 3)")
+    s.add_argument("--one-pass", action="store_true", help="formalize: write objects directly, without the reading pass")
     s.add_argument("--force", action="store_true")
     s.add_argument("--limit", type=int, default=0)
     s.add_argument("--backend")
