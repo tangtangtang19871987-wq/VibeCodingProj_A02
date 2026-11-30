@@ -83,8 +83,14 @@ def retrieve(kb, cards, question: str, readers: bool = True, conditions: dict | 
                   "occurrences": [{"path": o["path"], "section": o["title"], "start": o["start"], "end": o["end"],
                                    "forms": o["types"]} for o in u["occurrences"]]}
                  for u in UN.search(kb, cards, readers, question, need, k=min(limit, 5))]
+    try:  # knowledge computation: derived results about the quantities the question mentions
+        from .kc.context import for_question
+        computed = for_question(kb, question)["items"]
+    except Exception:  # noqa: BLE001
+        computed = []
     return {"question": question, "scope": "published" if readers else "all", "needed_forms": need,
             "cards": out_cards, "sections": secs, "facts": facts, "themes": themes, "units": units_out,
+            "computed": computed,
             "next": "Read cards with get_card(id), sections with read_source(path, start, end); check quotes with verify_quote."}
 
 

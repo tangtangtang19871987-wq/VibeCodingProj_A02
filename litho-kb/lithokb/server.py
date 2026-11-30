@@ -233,6 +233,44 @@ def make_handler(app: App):
                 return self._json({"status": T.status(kb), "topics": (T.load(kb) or {}).get("topics", [])})
             raise HTTPError(404, "not found")
 
+        # ---- knowledge computation --------------------------------------------------------------
+        def _kc(self, method, parts, user, reviewer):
+            from .kc import lang
+            from .kc import objects as KO
+            from .kc.engine import Engine, KCError
+            from .kc.formalize import Formalizer
+            if len(parts) == 1:
+                objs = KO.load_all(kb, None if reviewer else "approved")
+                e = Engine(kb)
+                return self._json({"summary": e.summary(), "objects": objs,
+                                   "status": Formalizer(kb, app.compiler).status() if reviewer else None,
+                                   "symbols": {k: {"kind": v["kind"], "label": v.get("label", ""), "aliases": v.get("aliases", [])}
+                                               for k, v in e.reg.symbols.items()}})
+            if parts[1] == "query" and method == "POST":
+                b = self._body()
+                preview = bool(b.get("preview")) and reviewer
+                try:
+                    return self._json(lang.run(Engine(kb, include_proposed=preview), str(b.get("q", ""))))
+                except (KCError, ValueError) as ex:
+                    raise HTTPError(400, str(ex))
+            if parts[1] == "review":
+                A.require(user, "reviewer")
+                e = Engine(kb, include_proposed=True)
+                r = e.reason()
+                return self._json({"consistency": e.consistency(), "conflicts": r["conflicts"],
+                                   "constraint_conflicts": e.constraint_conflicts(),
+                                   "tradeoffs": r["tradeoffs"], "blocked": r["blocked"], "pending": r["pending"]})
+            o = KO.get(kb, parts[1])
+            if o is None or (not reviewer and o.get("status") != "approved"):
+                raise FileNotFoundError(parts[1])
+            if method == "POST" and len(parts) == 3 and parts[2] in ("approve", "reject"):
+                A.require(user, "reviewer")
+                try:
+                    return self._json(KO.decide(kb, parts[1], user["name"], parts[2], self._body().get("comment", "")))
+                except ValueError as ex:
+                    raise HTTPError(400, str(ex))
+            return self._json(o)
+
         # ---- wiki / knowledge graph / page index -----------------------------------------
         def _knowledge(self, method, head, parts, q, user, reviewer):
             from . import graph as G
@@ -529,6 +567,8 @@ def make_handler(app: App):
                         raise FileNotFoundError(parts[1])
                     return self._json({**it, "source_titles": S.doc_titles(kb, it.get("sources", []))})
 
+            if head == "kc":
+                return self._kc(method, parts, user, reviewer)
             if head in ("eval", "ontology", "topics"):
                 return self._loop(method, head, parts, q, user)
             if head in ("wiki", "entities", "kg", "pageindex"):

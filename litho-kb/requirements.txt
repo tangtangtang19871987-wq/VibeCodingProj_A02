@@ -1,2 +1,3 @@
 langgraph>=1.2,<2
+sympy>=1.12  # knowledge computation (lithokb/kc), imported lazily
 # optional: anthropic (backend "anthropic")

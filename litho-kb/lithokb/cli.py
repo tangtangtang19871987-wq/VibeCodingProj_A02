@@ -56,6 +56,55 @@ def _out(obj, args) -> None:
         print(obj)
 
 
+def _kc(kb, cards, me, args):
+    from .kc import lang
+    from .kc import objects as KO
+    from .kc.engine import Engine
+    from .kc.formalize import Formalizer
+    from .kc.registry import Registry
+    op, a = args.op, args.args
+    if op == "status":
+        return _out({**Formalizer(kb, Compiler(kb, cards)).status(), **Engine(kb).summary()}, args)
+    if op == "formalize":
+        A.require(me, "admin")
+        from .compiler import llm_config
+        return _out(Formalizer(kb, Compiler(kb, cards)).run(me["name"], llm_config(kb, args.backend, args.model),
+                                                            a or None, args.force, args.limit), args)
+    if op == "list":
+        rows = KO.load_all(kb, args.kc_status, args.kind)
+        if args.json:
+            return _out(rows, args)
+        for o in rows:
+            what = o.get("canonical") or (f"{o['symbol']} = {o['value']:g} {o.get('unit', '')}" if o["kind"] == "value" else
+                                          ("not " if o.get("negated") else "") + f"{o.get('predicate')}({', '.join(o.get('args', []))})"
+                                          if o["kind"] == "effect" else o.get("name", ""))
+            ev = o.get("evidence") or [{}]
+            print(f"{o['id']}  {o['status']:<8} {o['kind']:<10} {what}  {o.get('scope') or ''}  [{ev[0].get('path', '')}:{ev[0].get('lines', '')} {ev[0].get('check', '')}]")
+        return None
+    if op == "show":
+        o = KO.get(kb, a[0] if a else "")
+        if o is None:
+            sys.exit("no such object")
+        return _out(o, args)
+    if op in ("approve", "reject"):
+        A.require(me, "reviewer")
+        return _out(KO.decide(kb, a[0], me["name"], op, args.message), args)
+    if op == "q":
+        if args.preview:
+            A.require(me, "reviewer")
+        return _out(lang.run(Engine(kb, include_proposed=args.preview), " ".join(a)), args)
+    if op == "review":  # what the engine finds in the objects: contradictions, reversed effects, conflicts
+        A.require(me, "reviewer")
+        e = Engine(kb, include_proposed=True)
+        r = e.reason()
+        return _out({"consistency": e.consistency(), "conflicts": r["conflicts"],
+                     "constraint_conflicts": e.constraint_conflicts(), "tradeoffs": [t["id"] for t in r["tradeoffs"]],
+                     "blocked": r["blocked"], "pending": r["pending"]}, args)
+    if op == "registry":
+        return _out(Registry.load(kb).data, args)
+    return None
+
+
 def main(argv=None) -> None:
     p = argparse.ArgumentParser(prog="lkb", description="LithoKB — computational lithography knowledge compiler")
     p.add_argument("--root", default=os.environ.get("LKB_ROOT", "./kbdata"), help="data directory")
@@ -229,6 +278,18 @@ def main(argv=None) -> None:
     s.add_argument("--status", action="store_true")
     s.add_argument("--force", action="store_true")
     s.add_argument("--limit", type=int, default=0, help="pilot on the first N pending documents")
+    s.add_argument("--backend")
+    s.add_argument("--model")
+    s = sub.add_parser("kc", help="knowledge computation: status | formalize [PATHS] | list | show ID | approve|reject ID [-m] | "
+                                  "q 'Evaluate[R, {NA -> 0.55, k1 -> 0.3, lambda -> 13.5 nm}]' | review | registry")
+    s.add_argument("op", choices=["status", "formalize", "list", "show", "approve", "reject", "q", "review", "registry"])
+    s.add_argument("args", nargs="*")
+    s.add_argument("-m", "--message", default="")
+    s.add_argument("--status", dest="kc_status", help="list: proposed|approved|rejected")
+    s.add_argument("--kind", help="list: law|value|effect|constraint|rule")
+    s.add_argument("--preview", action="store_true", help="q / review: include proposed objects (reviewer preview)")
+    s.add_argument("--force", action="store_true")
+    s.add_argument("--limit", type=int, default=0)
     s.add_argument("--backend")
     s.add_argument("--model")
     s = sub.add_parser("ontology", help="ontology loop: propose [--from PID --feedback TXT] | list | show PID | approve|reject|comment PID -m TXT | export | import FILE")
@@ -647,6 +708,8 @@ def main(argv=None) -> None:
         A.require(me, "admin")
         from .compiler import llm_config
         return _out(ex.run(me["name"], llm_config(kb, args.backend, args.model), args.paths or None, args.force, args.limit), args)
+    if cmd == "kc":
+        return _kc(kb, cards, me, args)
     if cmd == "ontology":
         from . import ontology as O
         if args.op == "list":

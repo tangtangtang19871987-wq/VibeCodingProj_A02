@@ -376,7 +376,8 @@ class Asker:
         import hashlib
         self.cards.index()
         sp = self.kb.root / "SCHEMA.md"
-        state = [self.cards._stamp, PI.state_stamp(self.kb), sp.stat().st_mtime_ns if sp.exists() else 0]
+        from .kc.context import _stamp as kc_stamp
+        state = [self.cards._stamp, PI.state_stamp(self.kb), sp.stat().st_mtime_ns if sp.exists() else 0, kc_stamp(self.kb)]
         model = cfg.get("openrouter_model") if cfg.get("backend") == "openrouter" else cfg.get("model")
         raw = json.dumps([" ".join(question.split()), sorted((conditions or {}).items()), bool(include_unpublished),
                           sorted((features or {}).items()), cfg.get("backend"), model, PROMPT_VERSION, state],
@@ -478,6 +479,22 @@ class Asker:
                 return {"ans_user": f"<question>{question}</question>{cond_txt}\n\n# Reading material\n" +
                                     ("\n\n".join(blocks) or "(nothing selected)")}
 
+            def n_compute(st: AskState) -> dict:
+                # knowledge computation: what the engine derives about the quantities the question mentions
+                if not (features or {}).get("compute", self.kb.config.get("query", {}).get("compute", True)):
+                    return {}
+                try:
+                    from .kc.context import for_question
+                    kc = for_question(self.kb, question)
+                except Exception as e:  # noqa: BLE001 — computation is an addition, never a point of failure
+                    run["computed_error"] = f"{type(e).__name__}: {e}"[:300]
+                    return {}
+                if not kc["text"]:
+                    return {}
+                run["computed"] = {"symbols": kc["symbols"], "items": kc["items"]}
+                mark(run, "ask", "compute", items=len(kc["items"]))
+                return {"ans_user": st["ans_user"] + "\n\n# Computed knowledge\n" + kc["text"]}
+
             def n_answer(st: AskState) -> dict:
                 def check(res):
                     d = parse_response_obj(res.text)
@@ -538,6 +555,19 @@ class Asker:
                 cache: dict = {}
                 read_paths = {x["path"] for x in secs}
                 ev = []
+                # computed items cited as [kcN]: their source quotes become evidence (checked like any other);
+                # observed: answers cite [kc14] markers and give no evidence object for them
+                items = (run.get("computed") or {}).get("items") or []
+                given = [e for e in (ans.get("evidence") or []) if isinstance(e, dict)]
+                have = {(str(e.get("path")), str(e.get("quote"))[:60]) for e in given}
+                for n in dict.fromkeys(int(x) for x in re.findall(r"\[kc(\d+)\]", ans.get("answer_md", ""))):
+                    if 1 <= n <= len(items):
+                        for src in items[n - 1].get("evidence", [])[:2]:
+                            if (str(src.get("path")), str(src.get("quote"))[:60]) not in have:
+                                have.add((str(src.get("path")), str(src.get("quote"))[:60]))
+                                given.append({"id": f"kc{n}", "path": src.get("path"), "lines": src.get("lines"),
+                                              "quote": src.get("quote"), "via": "computed"})
+                ans["evidence"] = given
                 for i, e in enumerate(ans.get("evidence", []) or []):
                     if not isinstance(e, dict):
                         continue
@@ -578,12 +608,13 @@ class Asker:
                 return {}
 
             g = StateGraph(AskState)
-            for name, fn in (("navigate", n_navigate), ("read", n_read), ("answer", n_answer), ("complete", n_complete),
-                             ("verify", n_verify)):
+            for name, fn in (("navigate", n_navigate), ("read", n_read), ("compute", n_compute), ("answer", n_answer),
+                             ("complete", n_complete), ("verify", n_verify)):
                 g.add_node(name, fn)
             g.add_edge(START, "navigate")
             g.add_edge("navigate", "read")
-            g.add_edge("read", "answer")
+            g.add_edge("read", "compute")
+            g.add_edge("compute", "answer")
             g.add_edge("answer", "complete")
             g.add_edge("complete", "verify")
             g.add_edge("verify", END)

@@ -272,6 +272,8 @@ def _mock(system: str, user: str) -> LLMResult:
         text, note = _mock_topics(user)
     elif "[[LKB:INDEX]]" in system:
         text, note = _mock_index(user)
+    elif "[[LKB:FORMALIZE]]" in system:
+        text, note = _mock_formalize(user), "equations found in numbered lines"
     elif "[[LKB:PLAN]]" in system:
         q = re.search(r"<question>(.*?)</question>", user, re.S).group(1)
         ts = _terms(q)
@@ -293,6 +295,19 @@ def _mock(system: str, user: str) -> LLMResult:
     return LLMResult(text=text, model="mock-heuristic", backend="mock",
                      usage={"input_tokens_est": len(system + user) // 3, "output_tokens_est": len(text) // 3},
                      stop_reason="end_turn", thinking=f"(mock backend, no reasoning) {note}")
+
+
+def _mock_formalize(user: str) -> str:
+    """Equations `Name = expression` in numbered source lines → law proposals (validation decides)."""
+    objs = []
+    if "# Validation errors" in user:
+        return _fence({"objects": []})
+    for m in re.finditer(r"^\s*(\d+)\|(.*)$", user, re.M):
+        ln, txt = m.group(1), m.group(2)
+        for eq in re.finditer(r"\b([A-Z][A-Za-z0-9]*)\s*=\s*([^,;\n]+)", txt):
+            objs.append({"kind": "law", "expr": f"{eq.group(1)} = {eq.group(2).strip().rstrip('.')}",
+                         "lines": ln, "quote": eq.group(0).strip().rstrip(".")})
+    return _fence({"objects": objs})
 
 
 def _fence(obj) -> str:

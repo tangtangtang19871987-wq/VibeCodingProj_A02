@@ -124,3 +124,22 @@ Form coverage is already 1.0 without the feature: the material the navigator rea
 **Robustness bug found in the same runs.** One answer call degenerated into a whitespace loop: ~190,000 blank characters until the 32,000-token cap, 249 s, answer lost (then rescued by the corrective retry). Fixes: a degenerate-output watchdog in the streaming client (a 3,000-character tail of whitespace or of one short repeated pattern aborts the call; the CALL graph retries once as a transient error) and per-stage output caps (`llm.max_tokens_by_stage`: navigate 4,000, answer 12,000, index 16,000).
 
 Cost of this round: about $0.25 (OpenRouter, glm-5.3-flash).
+
+## Section recall: query planning (2026-11-29)
+
+**Diagnosis.** The largest remaining loss was section recall (0.59–0.69), and the cause was vocabulary, not reasoning: questions say "cost term" / "optimizer", the lectures say "objective function" / "optimization algorithm"; lexical search could not bridge it, and the navigator, led by the word "ILT", kept reading lectures 14 and 15 while lectures 10 (OPC optimisation) and 13 (SMO), which hold the same mathematics, were not opened. Offline, searching each aspect with bilingual synonyms put the expected sections in the top 4.
+
+**Change.** `queryplan.py`: one short planning call (stage navigate) → 2–5 aspects with Chinese and English terms and related techniques; per-aspect BM25 hints grouped by aspect; after navigation every uncovered aspect gets its best section (at most 4). Plans are cached per question and model; malformed plans (terms written into the label) are salvaged.
+
+| Configuration (14 questions) | Doc recall | Section recall | Key points | Grounding | Cost |
+|---|---|---|---|---|---|
+| before (×3 / ×2 runs) | 0.862–0.884 | 0.589–0.689 | 0.939–0.950 | 0.983–0.998 | $0.12–0.13 |
+| **aspects (×2)** | **0.899** (0.87–0.93) | **0.805** (0.79–0.82) | 0.946 | 0.990 | $0.11 |
+
+Still low: q07 (the golden set expects lecture 10 "objective function", the system reads lecture 8 "cost function components", which also answers it — the annotation may be too narrow) and q03.
+
+## Knowledge computation (2026-11-30)
+
+See `docs/knowledge-computation.md` §5: three formalisation passes over the corpus (glm-5.3-flash, about $0.06), the engine catching the same misreading in every pass (λ and k1 "lower" R), symbol conflation and scope-key hazards found and fixed, an engine-assisted provisional review (60 approved, 19 rejected), and answer quality with computation on and off (key points 0.963 vs 0.947 on 18 questions, ×2).
+
+Cost of this round (planning, formalisation, evaluations): about $0.75.

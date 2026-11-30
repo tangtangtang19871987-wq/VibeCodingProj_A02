@@ -63,6 +63,12 @@ TOOLS = [
      "themes. Use this to gather material for your own answer; then get_card / read_source / verify_quote.",
      "inputSchema": {"type": "object", "properties": {"question": {"type": "string"}, "conditions": COND,
                                                       "limit": {"type": "integer", "default": 8}}, "required": ["question"]}},
+    {"name": "compute", "description": "Knowledge computation over approved formal knowledge (formulas, values, "
+     "effects, constraints, rules), no model. A Wolfram-style query, e.g. Evaluate[R, {NA -> 0.55, k1 -> 0.3, lambda -> "
+     "13.5 nm}] · Solve[NA] · D[DOF, NA] (sensitivity, sign, elasticity) · Chain[F, m] (chain rule along the dataflow) · "
+     "TradeOffs[NA] · Explain[\"trade_off(R, DOF, NA)\"] · Check[{spacing -> 35 nm}] · Consistency[] · Pending[] · "
+     "Laws[NA] · Symbols[]. Every result carries its derivation and the source objects.",
+     "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}},
     {"name": "search_sections", "description": "Ranked search over sections of the original documents (BM25 over "
      "author-defined sections, with PageIndex summaries). Returns path, node, line range, summary.",
      "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}, "limit": {"type": "integer", "default": 10}},
@@ -115,6 +121,11 @@ class Server:
     def retrieve(self, question, conditions=None, limit=8):
         from .retrieve import retrieve
         return retrieve(self.kb, self.cards, question, readers=True, conditions=conditions or None, limit=limit)
+
+    def compute(self, query):
+        from .kc import lang
+        from .kc.engine import Engine
+        return lang.run(Engine(self.kb), query)
 
     def search_sections(self, query, limit=10):
         from . import pageindex as PI

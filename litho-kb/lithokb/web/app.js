@@ -37,7 +37,7 @@ const set = html => { $('#main').innerHTML = html; };
 // ---------------------------------------------------------------- shell
 function renderShell(route) {
   const links = [['#/', 'Home'], ['#/wiki', 'Knowledge'], ['#/src', 'Sources']];
-  if (S.me) links.push(['#/ask', 'Ask']);
+  if (S.me) links.push(['#/ask', 'Ask'], ['#/compute', 'Compute']);
   const rev = [['#/review', 'Review'], ['#/issues', 'Issues'], ['#/ontology', 'Ontology'], ['#/eval', 'Evaluation'], ['#/traces', 'LLM traces'], ['#/schema', 'Schema'], ['#/lint', 'Health']];
   const adm = [['#/publish', 'Publish'], ['#/compile', 'Compile'], ['#/users', 'Users'], ['#/log', 'Audit log']];
   const viewRoutes = ['k', 'wiki', 'tree', 'entity', 'graph', 'mindmap', 'timeline', 'facts'];
@@ -812,6 +812,7 @@ routes.ask = async ([rid], q = {}) => {
         ${run.cached ? '<p class="small">This exact question was answered before for the same knowledge-base state; the earlier traced answer is shown (no new model call).</p>' : ''}
         <ol class="small">${(n.rounds || []).map(x => `<li>Round ${x.round}: read ${x.read.length}, opened ${x.expand.length}${x.invalid.length ? `, ${x.invalid.length} invalid handle(s) ignored` : ''} <span class="muted">(${(x.prompt_chars / 1000).toFixed(1)}k chars of index shown)</span></li>`).join('')}</ol>
         ${(n.facts || []).length ? `<p class="small"><b>Entity-graph facts offered to the navigator</b> (each from a verified quote):</p><ul class="small">${n.facts.slice(0, 16).map(f => `<li>${f.kind === 'relation' ? `${esc(f.subject)} —${esc(f.rel)}→ ${esc(f.object)}` : `${esc(f.name)} <span class="muted">(${esc(f.type_label || f.type)})</span>`}${f.evidence ? ` <span class="muted">— ${docLink(f.evidence.path, 'L=' + String(f.evidence.lines || '').split('-')[0], 'L' + esc(f.evidence.lines || ''))}</span>` : ''}</li>`).join('')}</ul>` : ''}
+        ${run.computed && (run.computed.items || []).length ? `<p class="small"><b>Computed knowledge</b> (derived by the engine from approved formulas, values and rules — no model):</p><ul class="small">${run.computed.items.map(it => `<li><span class="badge">${esc(it.kind)}</span> ${esc(it.text)}${(it.evidence || []).length ? ` <span class="muted">— ${it.evidence.map(e => docLink(e.path, 'L=' + String(e.lines || '').split('-')[0], 'L' + esc(e.lines || ''))).join(', ')}</span>` : ''}</li>`).join('')}</ul>` : ''}
         ${run.coverage && (run.coverage.omitted || []).length ? `<p class="small"><b>Completeness check:</b> the first draft did not mention ${run.coverage.omitted.map(esc).join(', ')}; ${run.coverage.omitted_after ? (run.coverage.omitted.length - run.coverage.omitted_after.length) + ' added in the revision' : 'no revision kept'}.</p>` : ''}
       </details>
       <h3>② Answer ${gbadge(run.grounding)} ${a.confidence != null ? `<span class="small muted">confidence ${a.confidence}</span>` : ''}</h3>
@@ -1320,6 +1321,54 @@ routes.login = async () => {
     try { const d = await api('POST', 'login', { name: $('#ln').value.trim(), password: $('#lp').value }); S.token = d.token; localStorage.setItem('lkb_token', d.token); S.me = d.user; location.hash = '#/'; }
     catch (err) { toast(err.message); }
   };
+};
+// ---------------------------------------------------------------- knowledge computation
+const KC_EXAMPLES = ['Evaluate[R, {NA -> 0.33, k1 -> 0.4}, {technology -> EUV}]', 'D[DOF, NA]', 'TradeOffs[]', 'Solve[NA]',
+  'Chain[F, m]', 'Check[{EPE -> 3 nm, k1 -> 0.25}]', 'Consistency[]', 'Pending[]', 'Laws[NA]'];
+function kcWhat(o) {
+  if (o.kind === 'value') return `${o.symbol} = ${o.value} ${o.unit || ''}`;
+  if (o.kind === 'effect') return `${o.negated ? 'not ' : ''}${o.predicate}(${(o.args || []).join(', ')})`;
+  if (o.kind === 'rule') return o.name || o.id;
+  return `${o.canonical || o.expr}${o.kind === 'constraint' && o.unit ? ' ' + o.unit : ''}`;
+}
+function kcResult(r) {
+  if (r.head === 'Evaluate') return `<p><b>${esc(r.target)} = ${esc(r.value)} ${esc(r.unit)}</b></p><ol class="small">${r.steps.map(s => `<li>${esc(s.step)}: ${s.law ? '<span class="mono">' + esc(s.solved) + '</span> from <span class="mono">' + esc(s.law) + '</span> → ' : ''}${esc(s.symbol)} = ${esc(s.value)} ${esc(s.unit)}${s.object ? ' <span class="muted mono">' + esc(s.object) + '</span>' : ''}${s.scope && Object.keys(s.scope).length ? ' <span class="muted">' + esc(JSON.stringify(s.scope)) + '</span>' : ''}</li>`).join('')}</ol>`;
+  if (r.head === 'D') return `<p class="mono">${esc(r.expression || '')}<br>${esc(r.derivative || r.reason || '')}</p><p>sign <b>${esc(r.sign)}</b> <span class="muted small">(${esc(r.sign_method || '')})</span> ${r.reading ? ' · ' + esc(r.reading) : ''}</p>`;
+  if (r.head === 'TradeOffs') return `<ul>${(r.tradeoffs || []).map(t => `<li><b>raising ${esc(t.args[2])}</b> improves ${esc(t.args[0])} but worsens ${esc(t.args[1])} <span class="small muted">— from ${t.proof.premises.map(esc).join(', ')}; rests on ${t.support.map(x => '<span class="mono">' + esc(x) + '</span>').join(', ')}</span></li>`).join('') || '<li class="muted">none</li>'}</ul>${(r.blocked || []).length ? `<p class="small"><b>Blocked:</b> ${r.blocked.map(b => esc(b.conclusion + ' — ' + b.reason)).join('; ')}</p>` : ''}`;
+  return `<pre class="small" style="white-space:pre-wrap">${esc(JSON.stringify(r, null, 1))}</pre>`;
+}
+routes['compute'] = async () => {
+  const d = await get('kc');
+  const rev = can('reviewer');
+  const objs = d.objects || [];
+  const row = o => { const e = (o.evidence || [])[0] || {};
+    return `<tr><td class="mono small">${esc(o.id)}</td><td>${esc(o.kind)}</td><td class="mono">${esc(kcWhat(o))}</td><td class="small">${o.scope && Object.keys(o.scope).length ? esc(JSON.stringify(o.scope)) : ''}</td>
+      <td class="small">${e.path ? docLink(e.path, 'L=' + String(e.found_lines || e.lines || '').split('-')[0], esc(e.path) + ':' + esc(e.found_lines || e.lines || '')) + ' <span class="muted">' + esc(e.check || '') + '</span><br><span class="muted">“' + esc((e.quote || '').slice(0, 80)) + '”</span>' : ''}</td>
+      <td>${esc(o.status)}${rev && o.status === 'proposed' ? ` <button data-kc="${esc(o.id)}" data-v="approve">Approve</button> <button data-kc="${esc(o.id)}" data-v="reject">Reject</button>` : ''}</td></tr>`; };
+  const s = d.summary || {};
+  set(`<div class="panel"><h1>Knowledge computation</h1>
+    <p class="muted small">Knowledge as computable expressions: laws, values, effects, constraints and rules in a typed vocabulary (${s.symbols} symbols), each validated (grammar, dimensions, types, verbatim evidence) and approved by a reviewer. The engine evaluates, solves, differentiates and reasons with them — no model — and every result shows its derivation and sources.</p>
+    <p class="small">Approved: ${s.laws} laws · ${s.values} values · ${s.effects} effects · ${s.constraints} constraints · ${s.rules} rules${d.status ? ` · proposed objects awaiting review: ${Object.values((d.status.objects || {}).proposed || {}).reduce((a, b) => a + b, 0)}` : ''}</p>
+    <div class="row"><input id="kcq" style="flex:1" class="mono" value="${esc(KC_EXAMPLES[1])}"><button class="primary" id="kcgo">Compute</button>${rev ? '<label class="small"><input type="checkbox" id="kcprev"> include proposed (preview)</label>' : ''}</div>
+    <p class="small">${KC_EXAMPLES.map(x => `<a href="javascript:void 0" class="mono kcex">${esc(x)}</a>`).join(' · ')}</p>
+    <div id="kcout"></div></div>
+    ${rev ? '<div class="panel"><h2>Engine review</h2><p class="small muted">What the engine finds in all objects (approved and proposed): statements that contradict the formulas, swapped cause and effect, conflicting constraints, blocked conclusions.</p><div id="kcrev" class="small">…</div></div>' : ''}
+    <div class="panel"><h2>Objects</h2><table><tr><th>id</th><th>kind</th><th>expression</th><th>scope</th><th>evidence</th><th>status</th></tr>${objs.map(row).join('') || '<tr><td colspan="6" class="muted">None yet — an admin runs <span class="mono">lkb kc formalize</span>.</td></tr>'}</table></div>`);
+  bindEvidence($('#main')); fillSourceLines($('#main'));
+  const go = async () => { try { const r = await api('POST', 'kc/query', { q: $('#kcq').value, preview: !!($('#kcprev') && $('#kcprev').checked) }); $('#kcout').innerHTML = kcResult(r); }
+    catch (e) { $('#kcout').innerHTML = `<div class="banner warn">${esc(e.message)}</div>`; } };
+  $('#kcgo').onclick = go; $('#kcq').onkeydown = e => { if (e.key === 'Enter') go(); };
+  document.querySelectorAll('.kcex').forEach(a => a.onclick = () => { $('#kcq').value = a.textContent; go(); });
+  document.querySelectorAll('[data-kc]').forEach(b => b.onclick = async () => {
+    try { await api('POST', `kc/${b.dataset.kc}/${b.dataset.v}`, {}); toast(b.dataset.v + 'd'); route(); } catch (e) { toast(e.message); } });
+  if (rev) { try { const r = await get('kc/review'); const c = r.consistency;
+    $('#kcrev').innerHTML = `<p><b>Contradict the formulas</b> (${c.contradict.length}): ${c.contradict.map(x => `<span class="mono">${esc(x.atom)}</span> <span class="muted">[${esc(x.stated)}] ${esc(x.derivative || '')}</span>`).join('; ') || 'none'}</p>
+      <p><b>Cause and effect swapped</b> (${c.reversed.length}): ${c.reversed.map(x => `<span class="mono">${esc(x.atom)}</span> <span class="muted">${esc(x.note)}</span>`).join('; ') || 'none'}</p>
+      <p><b>Agree with the formulas</b> (${c.agree.length}): ${c.agree.map(x => `<span class="mono">${esc(x.atom)}</span>`).join(', ') || 'none'}</p>
+      <p><b>Conflicting constraints</b> (${r.constraint_conflicts.length}): ${r.constraint_conflicts.map(x => esc(x.exprs.join(' vs '))).join('; ') || 'none'}</p>
+      <p><b>Derived trade-offs</b>: ${r.tradeoffs.map(t => `<span class="mono">${esc(t.id)}</span>`).join(', ') || 'none'}</p>
+      <p><b>Blocked conclusions</b> (${r.blocked.length}): ${r.blocked.slice(0, 8).map(b => esc(b.conclusion + ' — ' + b.reason)).join('; ') || 'none'}</p>`; } catch (e) { $('#kcrev').textContent = e.message; } }
+  go();
 };
 routes['404'] = async () => set('<div class="panel"><h1>Page not found</h1></div>');
 
