@@ -90,6 +90,8 @@ Knowledge as computable expressions, not only text: laws (`R = k1 * lambda / NA`
 
 As a system (section 7 of the document): a dependency graph with truth maintenance (`Why`, `Impact`, `Stale`), domain packs induced from the corpus over an SI-complete core (with dimension inference and bridge detection for conflations), natural language → IR queries with double translation and abstention (used to cross-check answers), and an error-injection benchmark (`lkb kc bench`).
 
+**Proof on an engineering task** (`lithokb/lab/`, `docs/experiment-ilt-recipe.md`): a numpy lithography simulator with recipe-driven pixel ILT. Knowledge from the corpus and from simulation probes (stored as knowledge objects with measured evidence) guides recipe tuning through the chain rule over the score. On 12 unseen layouts at equal simulator budget it beats blind random / coordinate search by 17–24 % (Wilcoxon p ≈ 0.001), and one fact computed from the corpus alone is already significantly better than blind search.
+
 Retrieval: one short planning call splits a question into aspects with bilingual search terms; each aspect is searched separately and gets at least one section (`queryplan.py`; section recall 0.59–0.69 → 0.80).
 
 ## 2. Two-layer knowledge structure
@@ -378,6 +380,8 @@ The whole directory can go straight into git for backup and diff-based auditing.
 | `lithokb/cli.py` | CLI |
 | `tests/test_lkb.py` · `test_core.py` | End-to-end tests · core engine tests (tree search, graph, wiki, cross-process lock, fsck; offline) |
 | `tests/test_flows.py` | Tests for the LangGraph flows in `lithokb/flows.py` |
+| `lithokb/lab/` | Lithography lab: `sim` (Abbe imaging, adjoint gradient), `ilt` (recipe-driven pixel ILT, metrics), `patterns`, `metrics`, `recipe` (probes, knowledge table, search strategies), `knowledge` (probe results as knowledge objects, text-vs-measured comparison) |
+| `tests/test_lab.py` | Imaging physics, adjoint gradient, resolution limit, ILT and recipe knobs, measured-evidence objects |
 | `tests/test_kc.py` | Knowledge computation: grammar, dimensions, validation gate, engine, query language, the seven safety properties of rule reasoning, Ask integration |
 
 ## 11. Current limits and next steps

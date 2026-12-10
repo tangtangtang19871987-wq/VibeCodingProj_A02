@@ -33,7 +33,7 @@ from .sim import Optics, Simulator
 PARAMS = ["step", "momentum", "iterations", "beta", "resist_a", "tv", "bin", "pw", "pw_defocus"]
 LOG = {"step", "iterations", "beta", "resist_a"}
 METRICS = ["epe_mean", "epe_p95", "pvb", "mrc", "complexity"]
-OPTICS = dict(source_step=0.2)
+OPTICS = dict(source_step=0.25)  # 16 source points: about 3x faster than 0.2, metrics within a few percent
 
 
 def to_u(p, v):

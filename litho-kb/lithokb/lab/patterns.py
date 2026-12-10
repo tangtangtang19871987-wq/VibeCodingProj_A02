@@ -105,7 +105,16 @@ LAYOUTS = {
     "staggered_contacts": lambda: contacts(size=9, pitch=26, stagger=True),
     "line_ends_gap64": lambda: line_ends(gap=8, pitch=26),
 }
+LAYOUTS.update({  # a second set of unseen test layouts (variants of other widths, pitches and gaps)
+    "lines_80_pitch256": lambda: lines(width=10, pitch=32),
+    "contacts_64_pitch256": lambda: contacts(size=8, pitch=32),
+    "line_ends_gap40": lambda: line_ends(gap=5, width=7, pitch=22),
+    "elbows_narrow": lambda: elbow(width=7),
+    "comb_wide": lambda: comb(width=8, pitch=22),
+    "t_junction_wide": lambda: t_junction(width=10),
+})
+TEST2 = ["lines_80_pitch256", "contacts_64_pitch256", "line_ends_gap40", "elbows_narrow", "comb_wide", "t_junction_wide"]
 TRAIN = ["dense_lines_128", "line_ends_gap48", "contacts_72_pitch192", "elbows", "t_junction", "jog"]
 TEST = ["semi_dense_lines_192", "isolated_line", "comb", "mixed", "staggered_contacts", "line_ends_gap64"]
 
-__all__ = ["LAYOUTS", "TRAIN", "TEST", "lines", "contacts", "line_ends"]
+__all__ = ["LAYOUTS", "TRAIN", "TEST", "TEST2", "lines", "contacts", "line_ends"]
