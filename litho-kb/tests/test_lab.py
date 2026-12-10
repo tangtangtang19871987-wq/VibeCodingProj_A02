@@ -68,3 +68,37 @@ class TestILT(unittest.TestCase):
         self.assertLess(r["epe_p95"], base["epe_p95"] / 3)          # line-end shortening corrected
         r_tv = ilt.run(sim, t, {"iterations": 25, "tv": 0.3})
         self.assertLess(r_tv["mrc"], r["mrc"])                       # TV regularisation: fewer rule violations
+
+
+class TestLabKnowledge(unittest.TestCase):
+    def test_probe_objects_pass_the_gate_and_compare_with_text(self):
+        import shutil
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from test_lkb import fresh_kb
+        from lithokb.kc import objects as O
+        from lithokb.kc.registry import add
+        from lithokb.lab import knowledge as K
+        kb = fresh_kb()
+        try:
+            for n, k in (("ilt_tv", "weight"), ("m_complexity", "ratio"), ("m_mrc", "count")):
+                add(kb, "symbols", n, {"kind": k, "label": n})
+            probe = {"layouts": ["a", "b", "c"], "du": 0.12, "effects": {
+                "tv": {"complexity": {"grad": -12.0, "agree": 1.0, "per_layout": [-10, -12, -14]},
+                       "mrc": {"grad": -2000.0, "agree": 0.67, "per_layout": [-1, -3000, -3000]},
+                       "epe_mean": {"grad": 1.0, "agree": 0.33, "per_layout": [3, -1, -1]}}}}
+            objs = K.probe_objects(probe, {"source_step": 0.2})
+            self.assertEqual(len(objs), 2)                       # the unreliable EPE effect is not turned into knowledge
+            for o in objs:
+                r = O.admit(kb, o, "lab", source="measured")
+                self.assertTrue(r["ok"], r["errors"])
+                self.assertEqual(r["object"]["evidence"][0]["check"], "measured")
+            bad = dict(objs[0], evidence=[{"kind": "simulation", "probe": {"grad": 1.0}}])
+            self.assertFalse(O.validate(bad, __import__("lithokb.kc.registry", fromlist=["Registry"]).Registry.load(kb), kb)["ok"])
+            text = [{"kind": "effect", "predicate": "decreases", "args": ["reg_weight", "m_complexity"]},
+                    {"kind": "effect", "predicate": "increases", "args": ["m_complexity", "m_mrc"]}]
+            c = K.compare(text, O.load_all(kb))
+            self.assertIn("decreases(ilt_tv, m_complexity)", c["agree"])
+            self.assertTrue(any("chain via m_complexity" in x for x in c["agree"]))
+            self.assertEqual(c["contradict"], [])
+        finally:
+            shutil.rmtree(kb.root)

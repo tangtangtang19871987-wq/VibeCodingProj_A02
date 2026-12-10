@@ -33,7 +33,14 @@ from .registry import Registry
 
 KINDS = ("law", "value", "effect", "constraint", "rule")
 STATUSES = ("proposed", "approved", "rejected")
-GOOD_EVIDENCE = ("exact", "elided", "moved")
+GOOD_EVIDENCE = ("exact", "elided", "moved", "measured")
+
+
+def _measured_ok(e: dict) -> bool:
+    """A simulation probe record: what was varied, on which layouts, with which simulator, and the result."""
+    p = e.get("probe") or {}
+    return bool(p.get("simulator")) and bool(p.get("layouts")) and isinstance(p.get("grad"), (int, float)) \
+        and isinstance(p.get("agree"), (int, float))
 
 
 def _dir(kb: KB) -> Path:
@@ -208,7 +215,9 @@ def validate(o: dict, reg: Registry, kb: KB | None = None, require_evidence: boo
             errs.append("no evidence: cite the source (path, lines, verbatim quote)")
         if kb is not None and ev:
             from ..cards import verify_evidence
-            checked = [verify_evidence(kb, e, text_cache) for e in ev]
+            # measured evidence (a simulation probe) is checked for completeness, not against a text
+            checked = [(dict(e, check="measured") if _measured_ok(e) else dict(e, check="missing"))
+                       if e.get("kind") == "simulation" else verify_evidence(kb, e, text_cache) for e in ev]
             o["evidence"] = checked
             good = [e for e in checked if e.get("check") in GOOD_EVIDENCE]
             if require_evidence and not good:
