@@ -23,7 +23,7 @@ from . import sources as S
 from .ask import Asker
 from .cards import CardError, Cards, is_public, slug
 from .compiler import Compiler, card_history
-from .store import KB
+from .store import now, KB
 
 WEB = Path(__file__).parent / "web"
 MAX_BODY = 200 * 1024 * 1024
@@ -42,6 +42,31 @@ class App:
         import threading
         # model-backed requests (questions) run concurrently up to this limit; beyond it the API answers 429
         self.llm_slots = threading.BoundedSemaphore(int(kb.config.get("query", {}).get("max_concurrent", 4)))
+        self.jobs: dict = {}            # long computations (simulation, induction, benchmark): id -> state
+        self.sim_slot = threading.BoundedSemaphore(1)
+
+    def submit(self, kind: str, by: str, fn) -> dict:
+        """Run fn(progress) in a thread; the job record is polled at /api/jobs/<id>."""
+        import threading
+        import uuid
+        jid = uuid.uuid4().hex[:12]
+        job = {"id": jid, "kind": kind, "by": by, "status": "running", "progress": "", "result": None, "error": None,
+               "started": now()}
+        self.jobs[jid] = job
+
+        def progress(msg):
+            job["progress"] = str(msg)
+
+        def work():
+            try:
+                with self.sim_slot:
+                    job["result"] = fn(progress)
+                job["status"] = "done"
+            except Exception as e:  # noqa: BLE001 — reported to the client
+                job.update(status="failed", error=f"{type(e).__name__}: {e}"[:500])
+            job["finished"] = now()
+        threading.Thread(target=work, daemon=True, name=f"job-{kind}-{jid}").start()
+        return job
 
     def prewarm(self) -> dict:
         """Build every derived index once (card index, BM25 for both scopes, section index, unified trees,
@@ -166,6 +191,8 @@ def make_handler(app: App):
                                                   "Content-Security-Policy": "sandbox"})
                 else:
                     self._static(path)
+            except (BrokenPipeError, ConnectionResetError):  # the client went away (navigation, reload)
+                return
             except HTTPError as e:
                 self._json({"error": e.msg}, e.code)
             except PermissionError as e:
@@ -234,7 +261,8 @@ def make_handler(app: App):
             raise HTTPError(404, "not found")
 
         # ---- knowledge computation --------------------------------------------------------------
-        def _kc(self, method, parts, user, reviewer):
+        def _kc(self, method, parts, user, reviewer, q=None):
+            q = q or {}
             from .kc import lang
             from .kc import objects as KO
             from .kc.engine import Engine, KCError
@@ -264,6 +292,77 @@ def make_handler(app: App):
                 return self._json({"consistency": e.consistency(), "conflicts": r["conflicts"], "ambiguous": amb,
                                    "constraint_conflicts": e.constraint_conflicts(),
                                    "tradeoffs": r["tradeoffs"], "blocked": r["blocked"], "pending": r["pending"]})
+            if parts[1] == "nlq" and method == "POST":  # natural language -> IR queries -> computed answer
+                A.require(user, "reader")
+                from .compiler import llm_config, new_run_id
+                from .kc import nlq
+                q = str(self._body().get("question", "")).strip()
+                if not q:
+                    raise HTTPError(400, "empty question")
+                if not app.llm_slots.acquire(blocking=False):
+                    raise HTTPError(429, "busy: too many model calls in progress")
+                try:
+                    run = {"id": new_run_id(), "kind": "kc-ask", "by": user["name"], "question": q, "timeline": []}
+                    r = nlq.answer(kb, app.compiler, run, llm_config(kb, None, None), q)
+                    run.update(status="done", result=r)
+                    app.compiler._save_run(run)
+                    return self._json({**r, "run": run["id"], "cost_usd": run.get("cost_usd")})
+                finally:
+                    app.llm_slots.release()
+            if parts[1] == "graph":  # dependency graph: why / impact of a node, or the list of nodes
+                from .kc import ir
+                g = ir.build(kb, include_proposed=reviewer)
+                node = (q.get("node") or "")
+                if not node:
+                    facts = sorted((n for n in g.nodes.values() if n["kind"] == "fact" and n.get("by") not in (None, "registry:objectives")),
+                                   key=lambda n: n["id"])
+                    return self._json({"facts": [{"id": n["id"], "by": n.get("by")} for n in facts],
+                                       "objects": [{"id": n["id"], "label": n.get("label"), "kind": n.get("object_kind")}
+                                                   for n in g.nodes.values() if n["kind"] == "object"],
+                                       "counts": {k: sum(1 for n in g.nodes.values() if n["kind"] == k)
+                                                  for k in ("source", "object", "symbol", "fact")}})
+                nid = g.resolve(node) or g.resolve(Engine(kb).reg.resolve(node) or "")
+                if nid is None:
+                    raise FileNotFoundError(node)
+                return self._json({"node": nid, "tree": g.why(nid), "impact": g.impact(nid), "mermaid": g.mermaid(nid)})
+            if parts[1] == "packs":
+                from .kc.registry import Registry
+                d = kb.root / "compute" / "packs"
+                props = []
+                for f in sorted(d.glob("proposal-*.json")) if d.exists() else []:
+                    rec = json.loads(f.read_text("utf-8"))
+                    props.append({"file": f.name, "status": rec.get("status"), "name": rec["pack"].get("name"),
+                                  "symbols": len(rec["pack"].get("symbols", {})), "operators": len(rec["pack"].get("operators", {})),
+                                  "report": {k: v for k, v in rec.get("report", {}).items() if not isinstance(v, list)},
+                                  "pack": rec["pack"] if q.get("file") == f.name else None})
+                if method == "POST" and len(parts) == 4 and parts[3] == "approve":
+                    A.require(user, "admin")
+                    from .kc.induce import approve
+                    return self._json(approve(kb, parts[2], user["name"]))
+                reg = Registry.load(kb)
+                return self._json({"active": reg.data.get("pack") or "core", "proposals": props,
+                                   "kinds": len(reg.data["kinds"]), "units": len(reg.data["units"]),
+                                   "symbols": {k: {"kind": v["kind"], "label": v.get("label", ""), "aliases": v.get("aliases", [])[:6]}
+                                               for k, v in reg.symbols.items()},
+                                   "objectives": reg.objectives})
+            if parts[1] == "bridges":
+                from .kc import ir
+                return self._json({"bridges": ir.bridges(KO.load_all(kb, ("approved", "proposed") if reviewer else "approved"))})
+            if parts[1] == "typeinfer" and method == "POST":
+                A.require(user, "admin")
+                from .kc import typeinfer as TI
+                return self._json(TI.apply(kb))
+            if parts[1] == "induce" and method == "POST":
+                A.require(user, "admin")
+                from .compiler import llm_config
+                from .kc.induce import Inducer
+                name = str(self._body().get("name") or "induced")
+                return self._json(app.submit("induce", user["name"], lambda progress: Inducer(kb, app.compiler).run(
+                    user["name"], llm_config(kb, None, None), name)), 202)
+            if parts[1] == "bench" and method == "POST":
+                A.require(user, "reviewer")
+                from .kc import inject
+                return self._json(app.submit("bench", user["name"], lambda progress: inject.run(kb)), 202)
             o = KO.get(kb, parts[1])
             if o is None or (not reviewer and o.get("status") != "approved"):
                 raise FileNotFoundError(parts[1])
@@ -274,6 +373,92 @@ def make_handler(app: App):
                 except ValueError as ex:
                     raise HTTPError(400, str(ex))
             return self._json(o)
+
+        # ---- lithography lab: ILT runs, simulation knowledge, knowledge-guided recipes ---------------
+        def _lab(self, method, parts, user, reviewer):
+            import base64
+
+            import numpy as np
+
+            from .kc import objects as KO
+            from .lab import ilt, knowledge as LK, patterns as P, recipe as RC
+            from .lab.sim import Optics, Simulator
+            A.require(user, "reader")
+            sim = RC._sim()
+
+            def enc(a, bits=False):
+                if bits:
+                    return base64.b64encode(np.packbits(a.astype(bool).ravel()).tobytes()).decode()
+                q = np.clip(a / max(1e-9, float(a.max())), 0, 1)
+                return base64.b64encode((q * 255).astype(np.uint8).tobytes()).decode()
+            if len(parts) == 1:
+                objs = KO.load_all(kb, ("approved", "proposed") if reviewer else "approved")
+                kn = LK.table_from_objects(objs)
+                results = {}
+                exp = Path(__file__).resolve().parent.parent / "experiments" / "ilt_recipe"
+                for f in sorted(exp.glob("results_*.json")) if exp.exists() else []:
+                    try:
+                        d = json.loads(f.read_text("utf-8"))
+                        results[f.stem] = {k: d[k] for k in ("rows", "summary", "budget", "no_kb", "with_kb") if k in d}
+                    except (OSError, ValueError):
+                        pass
+                return self._json({"layouts": [{"name": n, "set": "train" if n in P.TRAIN else "test"} for n in P.LAYOUTS],
+                                   "recipe": {k: {"default": v[0], "low": v[1], "high": v[2]} for k, v in ilt.RECIPE.items()},
+                                   "optics": {**Optics().__dict__, **RC.OPTICS},
+                                   "knowledge": {"dS": {p: v["dS"] for p, v in kn["table"].items()},
+                                                 "sources": {p: v["sources"] for p, v in kn["table"].items()},
+                                                 "measured": kn["measured"], "text": kn["text"]},
+                                   "results": results})
+            if parts[1] == "run" and method == "POST":
+                b = self._body()
+                lay = str(b.get("layout", ""))
+                if lay not in P.LAYOUTS:
+                    raise HTTPError(400, "unknown layout")
+                recipe_in = b.get("recipe") or {}
+
+                def work(progress):
+                    t = P.LAYOUTS[lay]()
+                    res = ilt.optimise(sim, t, recipe_in)
+                    ev = ilt.evaluate(sim, t, res["mask"])
+                    mask = res["mask"] > 0.5
+                    I = sim.intensity(mask.astype(float))
+                    base = ilt.no_opc(sim, t)
+                    return {"layout": lay, "n": int(t.shape[0]), "px": sim.optics.px, "threshold": sim.optics.threshold,
+                            "target": enc(t, True), "mask": enc(mask, True), "intensity": enc(I),
+                            "intensity_max": float(I.max()), "metrics": ev, "no_opc": base, "recipe": res["recipe"],
+                            "loss": [float(x) for x in res["loss"]], "seconds": res["seconds"]}
+                return self._json(app.submit("lab-run", user["name"], work), 202)
+            if parts[1] == "probe" and method == "POST":  # knowledge acquisition by simulation
+                A.require(user, "reviewer")
+
+                def work(progress):
+                    added = LK.ensure_binding(kb)
+                    ev = RC.Evaluator(0, on_progress=lambda n: progress(f"{n} simulations"))
+                    pr = RC.probe(ev)
+                    objs = LK.probe_objects(pr, RC.OPTICS)
+                    stored = [KO.admit(kb, o, user["name"], source="measured")["object"]["id"] for o in objs]
+                    cmp_ = LK.compare([o for o in KO.load_all(kb) if o.get("source") != "measured" and o["kind"] == "effect"],
+                                      [o for o in KO.load_all(kb) if o.get("source") == "measured"])
+                    return {"simulations": ev.count, "objects": stored, "binding_added": added, "compare": cmp_}
+                return self._json(app.submit("lab-probe", user["name"], work), 202)
+            if parts[1] == "suggest" and method == "POST":  # knowledge-guided tuning on one layout
+                b = self._body()
+                lay = str(b.get("layout", ""))
+                budget = max(2, min(12, int(b.get("budget", 6))))
+                if lay not in P.LAYOUTS:
+                    raise HTTPError(400, "unknown layout")
+
+                def work(progress):
+                    objs = KO.load_all(kb, ("approved", "proposed") if reviewer else "approved")
+                    kn = LK.table_from_objects(objs)
+                    ev = RC.Evaluator(0, on_progress=lambda n: progress(f"{n}/{budget + 1} simulations"))
+                    d = RC.s_default(ev, lay, 1)
+                    g = RC.s_guided(ev, lay, budget, kn["table"])
+                    return {"layout": lay, "budget": budget, "default_score": d["best"], "guided_score": g["best"],
+                            "recipe": g["recipe"], "trace": [float(x) for x in g["trace"]],
+                            "dS": {p: v["dS"] for p, v in kn["table"].items()}}
+                return self._json(app.submit("lab-suggest", user["name"], work), 202)
+            raise HTTPError(404, "not found")
 
         # ---- wiki / knowledge graph / page index -----------------------------------------
         def _knowledge(self, method, head, parts, q, user, reviewer):
@@ -572,7 +757,14 @@ def make_handler(app: App):
                     return self._json({**it, "source_titles": S.doc_titles(kb, it.get("sources", []))})
 
             if head == "kc":
-                return self._kc(method, parts, user, reviewer)
+                return self._kc(method, parts, user, reviewer, q)
+            if head == "lab":
+                return self._lab(method, parts, user, reviewer)
+            if head == "jobs" and len(parts) == 2:
+                job = app.jobs.get(parts[1])
+                if job is None:
+                    raise FileNotFoundError(parts[1])
+                return self._json(job)
             if head in ("eval", "ontology", "topics"):
                 return self._loop(method, head, parts, q, user)
             if head in ("wiki", "entities", "kg", "pageindex"):

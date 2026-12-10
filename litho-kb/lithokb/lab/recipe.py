@@ -82,17 +82,24 @@ def _eval(args):
 
 
 class Evaluator:
-    def __init__(self, workers: int = 4):
-        self.pool = mp.get_context("fork").Pool(workers)
+    """Runs (layout, recipe) jobs; workers=0 runs them in-process (used inside the web server's job threads)."""
+
+    def __init__(self, workers: int = 4, on_progress=None):
+        self.pool = mp.get_context("fork").Pool(workers) if workers else None
         self.count = 0
+        self.on_progress = on_progress
 
     def many(self, jobs):
         self.count += len(jobs)
-        return self.pool.map(_eval, jobs)
+        out = self.pool.map(_eval, jobs) if self.pool else [_eval(j) for j in jobs]
+        if self.on_progress:
+            self.on_progress(self.count)
+        return out
 
     def close(self):
-        self.pool.close()
-        self.pool.join()
+        if self.pool:
+            self.pool.close()
+            self.pool.join()
 
 
 # ---------------------------------------------------------------- simulation probes (knowledge acquisition)

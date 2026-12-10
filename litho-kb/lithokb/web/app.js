@@ -37,7 +37,7 @@ const set = html => { $('#main').innerHTML = html; };
 // ---------------------------------------------------------------- shell
 function renderShell(route) {
   const links = [['#/', 'Home'], ['#/wiki', 'Knowledge'], ['#/src', 'Sources']];
-  if (S.me) links.push(['#/ask', 'Ask'], ['#/compute', 'Compute']);
+  if (S.me) links.push(['#/ask', 'Ask'], ['#/compute', 'Compute'], ['#/lab', 'Lab']);
   const rev = [['#/review', 'Review'], ['#/issues', 'Issues'], ['#/ontology', 'Ontology'], ['#/eval', 'Evaluation'], ['#/traces', 'LLM traces'], ['#/schema', 'Schema'], ['#/lint', 'Health']];
   const adm = [['#/publish', 'Publish'], ['#/compile', 'Compile'], ['#/users', 'Users'], ['#/log', 'Audit log']];
   const viewRoutes = ['k', 'wiki', 'tree', 'entity', 'graph', 'mindmap', 'timeline', 'facts'];
@@ -1338,41 +1338,346 @@ function kcResult(r) {
   if (r.head === 'TradeOffs') return `<ul>${(r.tradeoffs || []).map(t => `<li><b>raising ${esc(t.args[2])}</b> improves ${esc(t.args[0])} but worsens ${esc(t.args[1])} <span class="small muted">— from ${t.proof.premises.map(esc).join(', ')}; rests on ${t.support.map(x => '<span class="mono">' + esc(x) + '</span>').join(', ')}</span></li>`).join('') || '<li class="muted">none</li>'}</ul>${(r.blocked || []).length ? `<p class="small"><b>Blocked:</b> ${r.blocked.map(b => esc(b.conclusion + ' — ' + b.reason)).join('; ')}</p>` : ''}`;
   return `<pre class="small" style="white-space:pre-wrap">${esc(JSON.stringify(r, null, 1))}</pre>`;
 }
-routes['compute'] = async () => {
-  const d = await get('kc');
+// poll a background job (lab runs, probes, benchmarks) until it ends; onProgress gets the job's progress text
+async function pollJob(job, onProgress) {
+  let j = job;
+  while (j.status === 'running') {
+    if (onProgress) onProgress(j.progress || '');
+    await new Promise(r => setTimeout(r, 700));
+    j = await get('jobs/' + j.id);
+  }
+  if (j.status === 'failed') throw new Error(j.error || 'job failed');
+  return j.result;
+}
+const KC_TABS = [['ask', 'Ask'], ['query', 'Query console'], ['objects', 'Objects'], ['graph', 'Dependency graph'], ['vocab', 'Vocabulary'], ['quality', 'Quality']];
+const KC_COLORS = { source: '#8a6d3b', object: '#2f5d8a', symbol: '#5b7f3a', fact: '#7a4f9a' };
+const kcTabs = tab => `<div class="tabs">${KC_TABS.filter(t => t[0] !== 'quality' || can('reviewer')).map(t => `<a href="#/compute/${t[0]}" class="${t[0] === tab ? 'on' : ''}">${t[1]}</a>`).join('')}</div>`;
+
+// the why-tree as a layered SVG: the node on the left, what it rests on to the right (sources at the far right)
+function whySvg(tree) {
+  const W = 250, H = 30, GX = 60, GY = 10, nodes = [], links = [];
+  let leaf = 0;
+  const place = (n, d) => {
+    const kids = (n.because || []).map(k => place(k, d + 1));
+    const y = kids.length ? (kids[0].y + kids[kids.length - 1].y) / 2 : (leaf++) * (H + GY);
+    const me = { n, d, y, x: d * (W + GX) };
+    nodes.push(me);
+    kids.forEach(k => links.push([me, k, k.n.edge]));
+    return me;
+  };
+  place(tree, 0);
+  const width = (Math.max(...nodes.map(p => p.d)) + 1) * (W + GX), height = Math.max(H, leaf * (H + GY));
+  const lab = n => (n.kind === 'source' ? (n.path || '').split('/').pop() + ':' + (n.lines || '') : (n.label || n.id).replace(/^(obj|fact|sym):/, ''));
+  const cut = s => s.length > 36 ? s.slice(0, 35) + '…' : s;
+  return `<div style="overflow:auto;max-height:640px;border:1px solid var(--line);border-radius:8px;padding:8px"><svg width="${width}" height="${height + 4}" style="font:12px var(--sans)">
+    ${links.map(([a, b, t]) => `<path d="M${a.x + W},${a.y + H / 2} C${a.x + W + GX / 2},${a.y + H / 2} ${b.x - GX / 2},${b.y + H / 2} ${b.x},${b.y + H / 2}" fill="none" stroke="var(--muted)" stroke-width="1"/><text x="${b.x - GX + 4}" y="${b.y + H / 2 - 3}" fill="var(--muted)" font-size="10">${esc(t || '')}</text>`).join('')}
+    ${nodes.map(p => `<g class="kcnode" data-id="${esc(p.n.id)}" data-kind="${esc(p.n.kind)}" data-path="${esc(p.n.path || '')}" data-lines="${esc(String(p.n.lines || ''))}" style="cursor:pointer">
+      <rect x="${p.x}" y="${p.y}" width="${W}" height="${H}" rx="6" fill="var(--panel)" stroke="${KC_COLORS[p.n.kind] || 'var(--line)'}" stroke-width="${p.d ? 1.2 : 2.5}" ${p.n.ref ? 'stroke-dasharray="4 3"' : ''}/>
+      <rect x="${p.x}" y="${p.y}" width="5" height="${H}" rx="2" fill="${KC_COLORS[p.n.kind] || 'var(--line)'}"/>
+      <text x="${p.x + 11}" y="${p.y + 19}" fill="var(--ink)">${esc(cut(lab(p.n)))}</text>
+      <title>${esc(p.n.kind + (p.n.object_kind ? ' · ' + p.n.object_kind : '') + (p.n.by ? ' · by ' + p.n.by : '') + '\n' + (p.n.label || p.n.id) + (p.n.quote ? '\n“' + p.n.quote + '”' : '') + (p.n.derivative ? '\n' + p.n.derivative : '') + (p.n.ref ? '\n(shown above)' : ''))}</title></g>`).join('')}
+  </svg></div>
+  <p class="small muted">${Object.entries(KC_COLORS).map(([k, c]) => `<span style="display:inline-block;width:10px;height:10px;background:${c};border-radius:2px;margin:0 4px 0 10px"></span>${k}`).join('')} · dashed: shared sub-tree shown once · click a fact or object to re-root, a source to open it</p>`;
+}
+
+routes['compute'] = async (parts = [], q = {}) => {
+  const tab = KC_TABS.some(t => t[0] === parts[0]) ? parts[0] : 'ask';
   const rev = can('reviewer');
-  const objs = d.objects || [];
-  const row = o => { const e = (o.evidence || [])[0] || {};
-    const flag = (o.ambiguous ? ` <span class="badge b-rejected" title="${esc((o.variants || []).map(v => v.object + ' (' + v.readings + ')').join(' vs '))}">ambiguous</span>` : '') +
-      (o.agreement ? ` <span class="badge ${o.confirmed === false ? 'b-in_review' : 'b-published'}" title="independent readings that proposed it">${esc(o.agreement)}</span>` : '');
-    return `<tr><td class="mono small">${esc(o.id)}</td><td>${esc(o.kind)}</td><td class="mono">${esc(kcWhat(o))}${flag}${o.ambiguous ? `<div class="small muted">readings disagree: ${esc((o.variants || []).map(v => v.object + ' ×' + v.readings).join(' vs '))}</div>` : ''}</td><td class="small">${o.scope && Object.keys(o.scope).length ? esc(JSON.stringify(o.scope)) : ''}</td>
-      <td class="small">${e.path ? docLink(e.path, 'L=' + String(e.found_lines || e.lines || '').split('-')[0], esc(e.path) + ':' + esc(e.found_lines || e.lines || '')) + ' <span class="muted">' + esc(e.check || '') + '</span><br><span class="muted">“' + esc((e.quote || '').slice(0, 80)) + '”</span>' : ''}</td>
-      <td>${esc(o.status)}${rev && o.status === 'proposed' ? ` <button data-kc="${esc(o.id)}" data-v="approve">Approve</button> <button data-kc="${esc(o.id)}" data-v="reject">Reject</button>` : ''}</td></tr>`; };
+  const d = await get('kc');
   const s = d.summary || {};
-  set(`<div class="panel"><h1>Knowledge computation</h1>
+  const head = `<div class="panel"><h1>Knowledge computation</h1>
     <p class="muted small">Knowledge as computable expressions: laws, values, effects, constraints and rules in a typed vocabulary (${s.symbols} symbols), each validated (grammar, dimensions, types, verbatim evidence) and approved by a reviewer. The engine evaluates, solves, differentiates and reasons with them — no model — and every result shows its derivation and sources.</p>
-    <p class="small">Approved: ${s.laws} laws · ${s.values} values · ${s.effects} effects · ${s.constraints} constraints · ${s.rules} rules${d.status ? ` · proposed objects awaiting review: ${Object.values((d.status.objects || {}).proposed || {}).reduce((a, b) => a + b, 0)}` : ''}</p>
+    <div class="row">${[['laws', s.laws], ['values', s.values], ['effects', s.effects], ['constraints', s.constraints], ['rules', s.rules]].map(([k, v]) => `<span class="badge b-published">${v || 0} ${k}</span>`).join('')}${d.status ? `<span class="badge b-in_review">${Object.values((d.status.objects || {}).proposed || {}).reduce((a, b) => a + b, 0)} proposed</span>` : ''}</div>
+    ${kcTabs(tab)}<div id="kctab"></div></div>`;
+  set(head);
+  const T = $('#kctab');
+  await KC_VIEWS[tab](T, d, rev, q);
+};
+
+const KC_VIEWS = {};
+KC_VIEWS.ask = async (T) => {
+  T.innerHTML = `<p class="small muted">Ask a computational question in plain language. A model translates it twice, independently, into engine queries; the engine computes the answer. If the two translations disagree, or nothing is computable, the system abstains instead of guessing. Numbers in the answer are written by code, never by the model.</p>
+    <div class="row"><input id="nlq" style="flex:1" placeholder="e.g. What resolution does EUV reach at NA 0.33 with k1 = 0.4?"><button class="primary" id="nlqgo">Ask</button></div>
+    <p class="small">${['What is the resolution of EUV at NA 0.33 and k1 0.4?', 'How does depth of focus change when NA increases?', 'Which NA is needed for 13 nm half-pitch with k1 0.3 on EUV?'].map(x => `<a href="javascript:void 0" class="nlqex">${esc(x)}</a>`).join(' · ')}</p><div id="nlqout"></div>`;
+  const go = async () => {
+    const qq = $('#nlq').value.trim(); if (!qq) return;
+    $('#nlqout').innerHTML = '<p class="muted">Translating and computing…</p>';
+    try {
+      const r = await api('POST', 'kc/nlq', { question: qq });
+      const qs = (r.queries || []).map(x => `<code>${esc(x)}</code>`).join('<br>');
+      $('#nlqout').innerHTML = r.status === 'computed'
+        ? `<div class="banner ok"><b>Computed</b></div><div class="md">${esc(r.answer_md || '').replace(/\n/g, '<br>')}</div><details><summary class="small">Engine queries and results</summary><p class="small">${qs}</p>${(r.results || []).map(x => kcResult(x.result)).join('')}${(r.errors || []).length ? `<p class="small muted">Queries that did not run: ${(r.errors || []).map(x => esc(x.query + ': ' + x.error)).join('; ')}</p>` : ''}</details>`
+        : `<div class="banner warn"><b>Abstained</b> — ${esc(r.reason || '')}</div>${qs ? `<p class="small">Translations: ${qs}</p>` : ''}`;
+    } catch (e) { $('#nlqout').innerHTML = `<div class="banner warn">${esc(e.message)}</div>`; }
+  };
+  $('#nlqgo').onclick = go; $('#nlq').onkeydown = e => { if (e.key === 'Enter') go(); };
+  document.querySelectorAll('.nlqex').forEach(a => a.onclick = () => { $('#nlq').value = a.textContent; go(); });
+};
+
+KC_VIEWS.query = async (T, d, rev) => {
+  T.innerHTML = `<p class="small muted">The engine's own language: evaluate, solve, differentiate, chain, trade-offs, checks, and graph queries (Why, Impact, Stale, Bridges).</p>
     <div class="row"><input id="kcq" style="flex:1" class="mono" value="${esc(KC_EXAMPLES[1])}"><button class="primary" id="kcgo">Compute</button>${rev ? '<label class="small"><input type="checkbox" id="kcprev"> include proposed (preview)</label>' : ''}</div>
-    <p class="small">${KC_EXAMPLES.map(x => `<a href="javascript:void 0" class="mono kcex">${esc(x)}</a>`).join(' · ')}</p>
-    <div id="kcout"></div></div>
-    ${rev ? '<div class="panel"><h2>Engine review</h2><p class="small muted">What the engine finds in all objects (approved and proposed): statements that contradict the formulas, swapped cause and effect, conflicting constraints, blocked conclusions.</p><div id="kcrev" class="small">…</div></div>' : ''}
-    <div class="panel"><h2>Objects</h2><table><tr><th>id</th><th>kind</th><th>expression</th><th>scope</th><th>evidence</th><th>status</th></tr>${objs.map(row).join('') || '<tr><td colspan="6" class="muted">None yet — an admin runs <span class="mono">lkb kc formalize</span>.</td></tr>'}</table></div>`);
-  bindEvidence($('#main')); fillSourceLines($('#main'));
+    <p class="small">${KC_EXAMPLES.map(x => `<a href="javascript:void 0" class="mono kcex">${esc(x)}</a>`).join(' · ')}</p><div id="kcout"></div>`;
   const go = async () => { try { const r = await api('POST', 'kc/query', { q: $('#kcq').value, preview: !!($('#kcprev') && $('#kcprev').checked) }); $('#kcout').innerHTML = kcResult(r); }
     catch (e) { $('#kcout').innerHTML = `<div class="banner warn">${esc(e.message)}</div>`; } };
   $('#kcgo').onclick = go; $('#kcq').onkeydown = e => { if (e.key === 'Enter') go(); };
   document.querySelectorAll('.kcex').forEach(a => a.onclick = () => { $('#kcq').value = a.textContent; go(); });
-  document.querySelectorAll('[data-kc]').forEach(b => b.onclick = async () => {
-    try { await api('POST', `kc/${b.dataset.kc}/${b.dataset.v}`, {}); toast(b.dataset.v + 'd'); route(); } catch (e) { toast(e.message); } });
-  if (rev) { try { const r = await get('kc/review'); const c = r.consistency;
+  go();
+};
+
+KC_VIEWS.objects = async (T, d, rev) => {
+  const objs = d.objects || [];
+  const kinds = [...new Set(objs.map(o => o.kind))].sort(), sts = [...new Set(objs.map(o => o.status))].sort();
+  const row = o => { const e = (o.evidence || [])[0] || {};
+    const flag = (o.ambiguous ? ` <span class="badge b-rejected">ambiguous</span>` : '') + (o.source === 'measured' ? ' <span class="badge b-in_review" title="acquired by simulation">measured</span>' : '') +
+      (o.agreement ? ` <span class="badge ${o.confirmed === false ? 'b-in_review' : 'b-published'}" title="independent readings that proposed it">${esc(o.agreement)}</span>` : '');
+    return `<tr><td class="mono small"><a href="#/compute/graph?node=${encodeURIComponent(o.id)}" title="dependency graph">${esc(o.id)}</a></td><td>${esc(o.kind)}</td><td class="mono">${esc(kcWhat(o))}${flag}${o.ambiguous ? `<div class="small muted">readings disagree: ${esc((o.variants || []).map(v => v.object + ' ×' + v.readings).join(' vs '))}</div>` : ''}</td><td class="small">${o.scope && Object.keys(o.scope).length ? esc(JSON.stringify(o.scope)) : ''}</td>
+      <td class="small">${e.path ? docLink(e.path, 'L=' + String(e.found_lines || e.lines || '').split('-')[0], esc(e.path) + ':' + esc(e.found_lines || e.lines || '')) + ' <span class="muted">' + esc(e.check || '') + '</span><br><span class="muted">“' + esc((e.quote || '').slice(0, 80)) + '”</span>' : (e.kind === 'simulation' ? '<span class="muted">simulation probe</span>' : '')}</td>
+      <td>${esc(o.status)}${rev && o.status === 'proposed' ? ` <button data-kc="${esc(o.id)}" data-v="approve">Approve</button> <button data-kc="${esc(o.id)}" data-v="reject">Reject</button>` : ''}</td></tr>`; };
+  T.innerHTML = `<div class="row"><input id="of" placeholder="filter by text, symbol or id" style="flex:1">
+    <select id="ok"><option value="">all kinds</option>${kinds.map(k => `<option>${esc(k)}</option>`).join('')}</select>
+    <select id="os"><option value="">all statuses</option>${sts.map(k => `<option>${esc(k)}</option>`).join('')}</select>
+    <label class="small"><input type="checkbox" id="oa"> ambiguous only</label><label class="small"><input type="checkbox" id="om"> measured only</label><span id="on" class="small muted"></span></div>
+    <table><thead><tr><th>id</th><th>kind</th><th>expression</th><th>scope</th><th>evidence</th><th>status</th></tr></thead><tbody id="ob"></tbody></table>`;
+  const draw = () => {
+    const f = $('#of').value.toLowerCase(), k = $('#ok').value, st = $('#os').value;
+    const xs = objs.filter(o => (!k || o.kind === k) && (!st || o.status === st) && (!$('#oa').checked || o.ambiguous) && (!$('#om').checked || o.source === 'measured')
+      && (!f || (o.id + ' ' + kcWhat(o) + ' ' + JSON.stringify(o.scope || {})).toLowerCase().includes(f)));
+    $('#on').textContent = `${xs.length} of ${objs.length}`;
+    $('#ob').innerHTML = xs.slice(0, 400).map(row).join('') || '<tr><td colspan="6" class="muted">None — an admin runs <span class="mono">lkb kc formalize</span>.</td></tr>';
+    bindEvidence(T); fillSourceLines(T);
+    T.querySelectorAll('[data-kc]').forEach(b => b.onclick = async () => {
+      try { await api('POST', `kc/${b.dataset.kc}/${b.dataset.v}`, {}); toast(b.dataset.v + 'd'); route(); } catch (e) { toast(e.message); } });
+  };
+  ['of', 'ok', 'os', 'oa', 'om'].forEach(i => { $('#' + i).oninput = draw; $('#' + i).onchange = draw; });
+  draw();
+};
+
+KC_VIEWS.graph = async (T, d, rev, q) => {
+  const g = await get('kc/graph');
+  g.facts.forEach(f => f.id = f.id.replace(/^fact:/, ''));
+  g.objects.forEach(o => o.id = o.id.replace(/^obj:/, ''));
+  const c = g.counts || {};
+  T.innerHTML = `<p class="small muted">Every conclusion is a node with typed edges to what it rests on: sources <i>support</i> objects, objects <i>assert</i> or <i>derive</i> facts, rules <i>derive</i> new facts. <b>Why</b> walks upstream to the evidence; <b>impact</b> walks downstream to everything that would change if this node were wrong. Graph: ${c.source || 0} sources · ${c.object || 0} objects · ${c.symbol || 0} symbols · ${c.fact || 0} facts.</p>
+    <div class="row"><input id="gn" list="gnl" style="flex:1" class="mono" placeholder="fact, object id or symbol, e.g. trade_off(R, DOF, NA)" value="${esc(q.node || (g.facts.find(f => f.id.startsWith('trade_off')) || g.facts[0] || {}).id || '')}"><button class="primary" id="ggo">Show</button></div>
+    <datalist id="gnl">${g.facts.map(f => `<option value="${esc(f.id)}">${esc(f.by || '')}</option>`).join('')}${g.objects.map(o => `<option value="${esc(o.id)}">${esc((o.kind || '') + ' ' + (o.label || ''))}</option>`).join('')}</datalist>
+    <p class="small">Derived facts: ${g.facts.filter(f => f.by && f.by !== 'stated').sort((a, b) => (b.id.startsWith('trade_off') - a.id.startsWith('trade_off'))).slice(0, 14).map(f => `<a href="javascript:void 0" class="mono gex">${esc(f.id)}</a>`).join(' · ') || 'none'}</p>
+    <div id="gout"></div>`;
+  const show = async () => {
+    const node = $('#gn').value.trim(); if (!node) return;
+    try {
+      const r = await get('kc/graph?node=' + encodeURIComponent(node));
+      const im = r.impact || {};
+      $('#gout').innerHTML = `<h2 class="mono">${esc(r.node)}</h2><h3>Why — what it rests on</h3>${whySvg(r.tree)}
+        <h3>Impact — what rests on it</h3>${Object.keys(im).length ? Object.entries(im).map(([k, v]) => `<p class="small"><b>${esc(k)}</b> (${v.length}): ${v.slice(0, 40).map(x => `<a href="javascript:void 0" class="mono gex">${esc(x.replace(/^(obj|fact|sym):/, ''))}</a>`).join(', ')}${v.length > 40 ? ' …' : ''}</p>`).join('') : '<p class="small muted">Nothing rests on it.</p>'}
+        <details><summary class="small">Mermaid source</summary><pre class="small">${esc(r.mermaid || '')}</pre></details>`;
+      $('#gout').querySelectorAll('.kcnode').forEach(el => el.onclick = () => {
+        if (el.dataset.kind === 'source') { location.hash = '#/src/' + el.dataset.path.split('/').map(encodeURIComponent).join('/') + '?L=' + String(el.dataset.lines).split('-')[0]; return; }
+        $('#gn').value = el.dataset.id.replace(/^(obj|fact):/, ''); show(); });
+      $('#gout').querySelectorAll('.gex').forEach(a => a.onclick = () => { $('#gn').value = a.textContent; show(); });
+    } catch (e) { $('#gout').innerHTML = `<div class="banner warn">${esc(e.message)}</div>`; }
+  };
+  $('#ggo').onclick = show; $('#gn').onkeydown = e => { if (e.key === 'Enter') show(); };
+  T.querySelectorAll('.gex').forEach(a => a.onclick = () => { $('#gn').value = a.textContent; show(); });
+  show();
+};
+
+KC_VIEWS.vocab = async (T, d, rev) => {
+  const [p, b] = await Promise.all([get('kc/packs'), get('kc/bridges').catch(() => ({ bridges: [] }))]);
+  const adm = can('admin');
+  const syms = Object.entries(p.symbols || {}).sort((a, b) => a[0].localeCompare(b[0]));
+  T.innerHTML = `<p class="small muted">The typed vocabulary every object must use: a domain-independent SI core plus a domain pack. A new domain gets its pack by <b>induction</b> from its own documents (read, write, gate), then a reviewer approves it — no hand-written ontology.</p>
+    <div class="row"><span class="badge b-published">active pack: ${esc(p.active)}</span><span class="badge">${syms.length} symbols</span><span class="badge">${p.kinds} kinds</span><span class="badge">${p.units} units</span>
+      ${adm ? '<button id="vind">Induce a pack from the sources</button><button id="vti">Infer dimensions</button>' : ''}<span id="vmsg" class="small muted"></span></div>
+    ${(b.bridges || []).length ? `<div class="banner warn"><b>Possible conflations</b> — one symbol used for quantities that never meet in a law: ${b.bridges.map(x => `<span class="mono">${esc(x.symbol)}</span> <span class="small muted">(${x.groups.map(gr => esc(gr.join(', '))).join(' | ')})</span>`).join('; ')}</div>` : '<p class="small muted">No conflated symbols found.</p>'}
+    <h3>Objectives</h3><p class="small">${(p.objectives || []).map(o => `<span class="mono">${esc(typeof o === 'string' ? o : (o.symbol || JSON.stringify(o)))}</span>`).join(' · ') || 'none'}</p>
+    <h3>Pack proposals</h3><table><tr><th>file</th><th>name</th><th>symbols</th><th>operators</th><th>report</th><th>status</th></tr>${(p.proposals || []).map(x => `<tr><td class="mono small">${esc(x.file)}</td><td>${esc(x.name || '')}</td><td>${x.symbols}</td><td>${x.operators}</td><td class="small muted">${esc(Object.entries(x.report || {}).map(([k, v]) => k + ': ' + v).join(' · '))}</td><td>${esc(x.status || '')}${adm && x.status !== 'approved' ? ` <button data-pk="${esc(x.file)}">Approve</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No proposals.</td></tr>'}</table>
+    <h3>Symbols</h3><div class="row"><input id="vf" placeholder="filter symbols" style="flex:1"></div>
+    <table><thead><tr><th>symbol</th><th>kind</th><th>label</th><th>aliases</th></tr></thead><tbody id="vb"></tbody></table><div id="vout"></div>`;
+  const draw = () => { const f = $('#vf').value.toLowerCase();
+    $('#vb').innerHTML = syms.filter(([k, v]) => !f || (k + ' ' + v.label + ' ' + v.kind + ' ' + v.aliases.join(' ')).toLowerCase().includes(f)).map(([k, v]) =>
+      `<tr><td class="mono"><a href="#/compute/graph?node=${encodeURIComponent(k)}">${esc(k)}</a></td><td class="small">${esc(v.kind)}</td><td class="small">${esc(v.label)}</td><td class="small muted">${esc(v.aliases.join(', '))}</td></tr>`).join(''); };
+  $('#vf').oninput = draw; draw();
+  T.querySelectorAll('[data-pk]').forEach(x => x.onclick = async () => { try { await api('POST', `kc/packs/${x.dataset.pk}/approve`, {}); toast('pack approved'); route(); } catch (e) { toast(e.message); } });
+  if (adm) {
+    $('#vti').onclick = async () => { try { const r = await api('POST', 'kc/typeinfer', {});
+      $('#vout').innerHTML = `<h3>Inferred dimensions</h3><p class="small">${Object.entries(r.assigned || {}).map(([k, v]) => `<span class="mono">${esc(k)}</span>: ${esc(v.dim)}`).join(' · ') || 'none'}</p>${(r.conflicts || []).length ? `<div class="banner warn">Conflicting evidence: ${esc(JSON.stringify(r.conflicts).slice(0, 600))}</div>` : ''}${(r.now_invalid || []).length ? `<p class="small">Objects now invalid: ${r.now_invalid.map(esc).join(', ')}</p>` : ''}`; } catch (e) { toast(e.message); } };
+    $('#vind').onclick = async () => { try { const j = await api('POST', 'kc/induce', { name: 'induced' });
+      const r = await pollJob(j, m => $('#vmsg').textContent = 'inducing… ' + m); $('#vmsg').textContent = 'done'; toast('pack proposal written: ' + ((r && r.file) || '')); route(); } catch (e) { $('#vmsg').textContent = e.message; } };
+  }
+};
+
+KC_VIEWS.quality = async (T) => {
+  T.innerHTML = `<h3>Engine review</h3><p class="small muted">What the engine finds in all objects (approved and proposed): statements that contradict the formulas, swapped cause and effect, conflicting constraints, blocked conclusions.</p><div id="kcrev" class="small">…</div>
+    <h3>Checker benchmark</h3><p class="small muted">Plants known errors (wrong exponent, wrong dimension, flipped sign, fabricated quote, out-of-range value, …) into copies of the approved objects and counts how many the validation gate and the engine catch.</p>
+    <div class="row"><button id="bgo">Run the error-injection benchmark</button><span id="bmsg" class="small muted"></span></div><div id="bout"></div>`;
+  try { const r = await get('kc/review'); const c = r.consistency;
     $('#kcrev').innerHTML = `<p><b>Contradict the formulas</b> (${c.contradict.length}): ${c.contradict.map(x => `<span class="mono">${esc(x.atom)}</span> <span class="muted">[${esc(x.stated)}] ${esc(x.derivative || '')}</span>`).join('; ') || 'none'}</p>
       <p><b>Cause and effect swapped</b> (${c.reversed.length}): ${c.reversed.map(x => `<span class="mono">${esc(x.atom)}</span> <span class="muted">${esc(x.note)}</span>`).join('; ') || 'none'}</p>
       <p><b>Agree with the formulas</b> (${c.agree.length}): ${c.agree.map(x => `<span class="mono">${esc(x.atom)}</span>`).join(', ') || 'none'}</p>
       <p><b>Ambiguous — the independent readings disagree</b> (${(r.ambiguous || []).length}): ${(r.ambiguous || []).map(x => `<span class="mono">${esc(x.object)}</span> <span class="muted">${esc(x.agreement)} · ${esc(x.quote)}</span>`).join('; ') || 'none'}</p>
       <p><b>Conflicting constraints</b> (${r.constraint_conflicts.length}): ${r.constraint_conflicts.map(x => esc(x.exprs.join(' vs '))).join('; ') || 'none'}</p>
-      <p><b>Derived trade-offs</b>: ${r.tradeoffs.map(t => `<span class="mono">${esc(t.id)}</span>`).join(', ') || 'none'}</p>
-      <p><b>Blocked conclusions</b> (${r.blocked.length}): ${r.blocked.slice(0, 8).map(b => esc(b.conclusion + ' — ' + b.reason)).join('; ') || 'none'}</p>`; } catch (e) { $('#kcrev').textContent = e.message; } }
-  go();
+      <p><b>Derived trade-offs</b>: ${r.tradeoffs.map(t => `<a class="mono" href="#/compute/graph?node=${encodeURIComponent(t.id)}">${esc(t.id)}</a>`).join(', ') || 'none'}</p>
+      <p><b>Blocked conclusions</b> (${r.blocked.length}): ${r.blocked.slice(0, 8).map(b => esc(b.conclusion + ' — ' + b.reason)).join('; ') || 'none'}</p>`; } catch (e) { $('#kcrev').textContent = e.message; }
+  $('#bgo').onclick = async () => {
+    try { const j = await api('POST', 'kc/bench', {}); const r = await pollJob(j, m => $('#bmsg').textContent = 'running… ' + m);
+      $('#bmsg').textContent = '';
+      $('#bout').innerHTML = `<p><b>${r.detected}/${r.injections}</b> planted errors detected (${Math.round((r.rate || 0) * 100)}%) on ${r.base_objects} objects.</p>
+        <table><tr><th>error kind</th><th>planted</th><th>detected</th><th>rate</th><th>caught by</th><th>missed (examples)</th></tr>${Object.entries(r.by_kind || {}).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v.n}</td><td>${v.detected}</td><td>${bar(v.rate)}</td><td class="small">${esc(Object.entries(v.by || {}).map(([a, b]) => a + ' ' + b).join(', '))}</td><td class="small muted">${esc((v.missed || []).join('; ')).slice(0, 200)}</td></tr>`).join('')}</table>
+        <p class="small muted">False alarms on the clean set: ${esc(JSON.stringify(r.false_alarms_on_clean_set || {}))}</p>`; }
+    catch (e) { $('#bmsg').textContent = e.message; } };
+};
+const bar = (v, max = 1, color = 'var(--accent)') => `<span style="display:inline-flex;align-items:center;gap:6px"><span style="display:inline-block;width:80px;height:8px;background:var(--line);border-radius:4px;overflow:hidden"><span style="display:block;height:100%;width:${Math.max(0, Math.min(100, 100 * v / max))}%;background:${color}"></span></span>${(v * (max === 1 ? 100 : 1)).toFixed(max === 1 ? 0 : 2)}${max === 1 ? '%' : ''}</span>`;
+
+// ---------------------------------------------------------------- lithography lab
+const LAB = { n: 128 };
+const unbits = (b64, n) => { const raw = atob(b64), out = new Uint8Array(n * n); for (let i = 0; i < n * n; i++) out[i] = (raw.charCodeAt(i >> 3) >> (7 - (i & 7))) & 1; return out; };
+const unbytes = b64 => { const raw = atob(b64), out = new Uint8Array(raw.length); for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i); return out; };
+function heat(t) { // perceptual dark-blue → teal → yellow ramp
+  const stops = [[13, 8, 135], [84, 2, 163], [139, 10, 165], [185, 50, 137], [219, 92, 104], [244, 136, 73], [254, 188, 43], [240, 249, 33]];
+  const x = Math.max(0, Math.min(1, t)) * (stops.length - 1), i = Math.min(stops.length - 2, Math.floor(x)), f = x - i;
+  return stops[i].map((c, k) => Math.round(c + (stops[i + 1][k] - c) * f));
+}
+function drawField(cv, n, fill, overlay) {
+  const S = cv.width / n, ctx = cv.getContext('2d'), img = ctx.createImageData(n, n);
+  for (let i = 0; i < n * n; i++) { const [r, g, b] = fill(i); img.data[i * 4] = r; img.data[i * 4 + 1] = g; img.data[i * 4 + 2] = b; img.data[i * 4 + 3] = 255; }
+  const off = document.createElement('canvas'); off.width = n; off.height = n; off.getContext('2d').putImageData(img, 0, 0);
+  ctx.imageSmoothingEnabled = false; ctx.drawImage(off, 0, 0, cv.width, cv.height);
+  if (overlay) overlay(ctx, S);
+}
+function outline(ctx, S, n, on, color, width = 1.5) { // pixel edges between on and off cells
+  ctx.strokeStyle = color; ctx.lineWidth = width; ctx.beginPath();
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const v = on(y * n + x);
+    if (x + 1 < n && v !== on(y * n + x + 1)) { ctx.moveTo((x + 1) * S, y * S); ctx.lineTo((x + 1) * S, (y + 1) * S); }
+    if (y + 1 < n && v !== on((y + 1) * n + x)) { ctx.moveTo(x * S, (y + 1) * S); ctx.lineTo((x + 1) * S, (y + 1) * S); }
+  }
+  ctx.stroke();
+}
+const fmt = (v, d = 2) => (v == null || isNaN(v)) ? '—' : Number(v).toFixed(d);
+function spark(trace, w = 260, h = 60) {
+  if (!trace || trace.length < 2) return '';
+  const lo = Math.min(...trace), hi = Math.max(...trace), sx = i => 4 + i * (w - 8) / (trace.length - 1), sy = v => h - 6 - (hi === lo ? 0 : (v - lo) / (hi - lo)) * (h - 12);
+  let best = Infinity; const bestPath = trace.map((v, i) => { best = Math.min(best, v); return `${i ? 'L' : 'M'}${sx(i)},${sy(best)}`; }).join('');
+  return `<svg width="${w}" height="${h}"><path d="${trace.map((v, i) => `${i ? 'L' : 'M'}${sx(i)},${sy(v)}`).join('')}" fill="none" stroke="var(--muted)" stroke-width="1" stroke-dasharray="3 2"/><path d="${bestPath}" fill="none" stroke="var(--accent)" stroke-width="2"/>${trace.map((v, i) => `<circle cx="${sx(i)}" cy="${sy(v)}" r="2.5" fill="var(--accent)"><title>${i ? 'trial ' + i : 'default'}: ${v.toFixed(2)}</title></circle>`).join('')}</svg>`;
+}
+
+routes['lab'] = async () => {
+  const d = await get('lab');
+  const rev = can('reviewer');
+  const R = d.recipe, kn = d.knowledge || {};
+  const params = Object.keys(R);
+  const cur = Object.fromEntries(params.map(p => [p, R[p].default]));
+  set(`<div class="panel"><h1>Lithography lab</h1>
+    <p class="muted small">A small but real computational-lithography loop: partially coherent Abbe imaging (λ ${d.optics.wavelength} nm, NA ${d.optics.na}, annular illumination), a threshold resist, and pixel-based inverse lithography (ILT) with adjoint gradients. An ILT <b>recipe</b> (loss weights, regularisation, schedule) decides how good the mask gets. The knowledge system tells the tuner which way each recipe knob moves the score — from the corpus and from simulation probes — so it finds a good recipe in a handful of runs.</p></div>
+  <div class="cols3">
+    <div class="panel"><h2>Run ILT</h2>
+      <div class="row"><label>Layout <select id="lay">${d.layouts.map(l => `<option value="${esc(l.name)}" ${l.name === 'comb' ? 'selected' : ''}>${esc(l.name)} (${l.set})</option>`).join('')}</select></label>
+        <button class="primary" id="lrun">Run</button><button id="lreset">Default recipe</button><span id="lmsg" class="small muted"></span></div>
+      <div class="row" style="gap:16px;align-items:flex-start">
+        ${[['cvt', 'Target'], ['cvm', 'Optimised mask'], ['cvi', 'Aerial image + printed contour']].map(([id, t]) => `<figure style="margin:0"><canvas id="${id}" width="256" height="256" style="border:1px solid var(--line);border-radius:6px;background:var(--code)"></canvas><figcaption class="small muted">${t}</figcaption></figure>`).join('')}
+      </div>
+      <div id="lmet"></div>
+    </div>
+    <div class="panel"><h2>Recipe</h2><div id="lrec"></div></div>
+  </div>
+  <div class="cols3">
+    <div class="panel"><h2>Knowledge-guided tuning</h2>
+      <p class="small muted">The tuner reads the knowledge table below (direction and size of each knob's effect on the score, obtained by the chain rule from metric-level effects) and spends a small simulation budget along it, instead of searching blind.</p>
+      <div class="row"><label>Budget <input id="lbud" type="number" min="2" max="12" value="6" style="width:60px"> simulations</label><button class="primary" id="lsug">Tune for this layout</button><span id="smsg" class="small muted"></span></div>
+      <div id="lsout"></div>
+    </div>
+    <div class="panel"><h2>Recipe knowledge</h2><div id="lkn"></div>
+      ${rev ? '<div class="row"><button id="lprobe">Acquire knowledge by simulation</button><span id="pmsg" class="small muted"></span></div><p class="small muted">Runs paired simulations on the training layouts, measures each knob\'s effect on each metric, and stores the effects as measured knowledge objects (with the probe as evidence), then compares them with what the documents say.</p><div id="lpout"></div>' : ''}
+    </div>
+  </div>
+  <div class="panel"><h2>Evidence: does the knowledge help?</h2><div id="lres"></div></div>`);
+
+  const recipeUI = () => {
+    $('#lrec').innerHTML = `<table>${params.map(p => { const r = R[p], log = r.low > 0 && r.high / r.low > 20;
+      const toS = v => log ? Math.log10(v) : v, lo = toS(r.low), hi = toS(r.high);
+      const dS = (kn.dS || {})[p];
+      return `<tr><td class="mono small" style="white-space:nowrap">${esc(p)}</td><td style="width:100%"><input type="range" data-p="${esc(p)}" data-log="${log ? 1 : ''}" min="${lo}" max="${hi}" step="${(hi - lo) / 100}" value="${toS(cur[p])}" style="width:100%"></td>
+        <td class="mono small" id="rv-${esc(p)}" style="min-width:64px;text-align:right">${fmt(cur[p], 3)}</td>
+        <td class="small" title="knowledge: expected change of the score per unit step of this knob (negative = raising it helps)">${dS == null ? '' : `<span style="color:${dS < 0 ? 'var(--ok)' : 'var(--bad)'}">${dS < 0 ? '▲ helps' : '▼ hurts'}</span>`}</td></tr>`; }).join('')}</table>
+      <p class="small muted">▲/▼: what the knowledge says raising the knob does to the score.</p>`;
+    $('#lrec').querySelectorAll('input[type=range]').forEach(el => el.oninput = () => {
+      const v = el.dataset.log ? Math.pow(10, +el.value) : +el.value; cur[el.dataset.p] = v; $('#rv-' + el.dataset.p).textContent = fmt(v, 3); });
+  };
+  recipeUI();
+  $('#lreset').onclick = () => { params.forEach(p => cur[p] = R[p].default); recipeUI(); };
+
+  const showRun = r => {
+    const n = r.n, t = unbits(r.target, n), m = unbits(r.mask, n), I = unbytes(r.intensity), thr = Math.round(255 * r.threshold / r.intensity_max);
+    drawField($('#cvt'), n, i => t[i] ? [47, 93, 138] : [242, 243, 245]);
+    drawField($('#cvm'), n, i => m[i] ? [30, 35, 41] : [242, 243, 245], (ctx, S) => outline(ctx, S, n, i => t[i], '#e0662f', 1));
+    drawField($('#cvi'), n, i => heat(I[i] / 255), (ctx, S) => { outline(ctx, S, n, i => I[i] >= thr, '#ffffff', 2); outline(ctx, S, n, i => t[i], '#2fd0e0', 1); });
+    const M = r.metrics, B = r.no_opc;
+    const rows = [['score (lower is better)', 'score'], ['EPE mean, nm', 'epe_mean'], ['EPE p95, nm', 'epe_p95'], ['PV band, nm', 'pvb'], ['MRC violations', 'mrc'], ['mask complexity', 'complexity']];
+    $('#lmet').innerHTML = `<table><tr><th>metric</th><th>no OPC</th><th>this recipe</th><th></th></tr>${rows.map(([l, k]) => { const a = B[k], b = M[k], better = b < a;
+      return `<tr><td>${l}</td><td class="mono">${fmt(a)}</td><td class="mono"><b>${fmt(b)}</b></td><td class="small" style="color:${better ? 'var(--ok)' : (b > a ? 'var(--bad)' : 'var(--muted)')}">${a ? (better ? '−' : '+') + Math.abs(100 * (b - a) / a).toFixed(0) + '%' : ''}</td></tr>`; }).join('')}</table>
+      <p class="small muted">White: printed contour at the resist threshold · cyan: target · orange on the mask: target edge. ${r.loss.length} ILT iterations in ${fmt(r.seconds, 1)} s.</p><div>${spark(r.loss, 300, 50)}<span class="small muted"> ILT loss</span></div>`;
+  };
+  const run = async () => {
+    $('#lrun').disabled = true;
+    try { const j = await api('POST', 'lab/run', { layout: $('#lay').value, recipe: cur }); showRun(await pollJob(j, m => $('#lmsg').textContent = 'simulating… ' + m)); $('#lmsg').textContent = ''; }
+    catch (e) { $('#lmsg').textContent = e.message; } finally { $('#lrun').disabled = false; }
+  };
+  $('#lrun').onclick = run;
+
+  $('#lsug').onclick = async () => {
+    $('#lsug').disabled = true;
+    try { const j = await api('POST', 'lab/suggest', { layout: $('#lay').value, budget: +$('#lbud').value });
+      const r = await pollJob(j, m => $('#smsg').textContent = m); $('#smsg').textContent = '';
+      const gain = (r.default_score - r.guided_score) / r.default_score;
+      $('#lsout').innerHTML = `<p>Default recipe <b class="mono">${fmt(r.default_score)}</b> → knowledge-guided <b class="mono" style="color:var(--ok)">${fmt(r.guided_score)}</b> <span class="badge b-published">${(100 * gain).toFixed(0)}% better</span> in ${r.budget} simulations.</p>
+        <div>${spark(r.trace)}<span class="small muted"> score per trial (line: best so far)</span></div>
+        <table><tr><th>knob</th><th>default</th><th>tuned</th></tr>${params.map(p => `<tr><td class="mono small">${esc(p)}</td><td class="mono small">${fmt(R[p].default, 3)}</td><td class="mono small">${fmt(r.recipe[p], 3)}</td></tr>`).join('')}</table>
+        <div class="row"><button id="luse">Load the tuned recipe and run it</button></div>`;
+      $('#luse').onclick = () => { params.forEach(p => { if (r.recipe[p] != null) cur[p] = r.recipe[p]; }); recipeUI(); run(); };
+    } catch (e) { $('#smsg').textContent = e.message; } finally { $('#lsug').disabled = false; }
+  };
+
+  const knUI = () => {
+    const dS = kn.dS || {}, mx = Math.max(1e-9, ...Object.values(dS).map(Math.abs));
+    $('#lkn').innerHTML = `<p class="small muted">Expected change of the score per unit step of each knob (in normalised knob space). Green: raising it lowers the score (helps).</p>
+      <table>${params.map(p => { const v = dS[p] || 0, w = 45 * Math.abs(v) / mx;
+        return `<tr><td class="mono small">${esc(p)}</td><td style="width:200px"><svg width="200" height="14"><line x1="100" y1="0" x2="100" y2="14" stroke="var(--line)"/><rect x="${v < 0 ? 100 - 2 * w : 100}" y="2" width="${2 * w}" height="10" rx="2" fill="${v < 0 ? 'var(--ok)' : 'var(--bad)'}"/></svg></td><td class="mono small">${fmt(v, 3)}</td><td class="small muted" style="white-space:nowrap">${esc([].concat((kn.sources || {})[p] || []).join(', ') || 'no knowledge')}</td></tr>`; }).join('')}</table>
+      <details><summary class="small">From the documents (${(kn.text || []).length} effects)</summary><ul class="small">${(kn.text || []).map(t => `<li><span class="mono">${esc(t.param)}</span> ${t.sign > 0 ? 'raises' : 'lowers'} <span class="mono">${esc(t.metric)}</span> <span class="muted">— from ${(t.from || []).map(x => `<a href="#/compute/graph?node=${encodeURIComponent(x)}" class="mono">${esc(x)}</a>`).join(', ')}</span></li>`).join('') || '<li class="muted">none</li>'}</ul></details>
+      <details><summary class="small">From simulation (${(kn.measured || []).length} measured effects)</summary><table class="small"><tr><th>knob</th><th>metric</th><th>elasticity</th><th>agreement across layouts</th></tr>${(kn.measured || []).map(m => `<tr><td class="mono">${esc(m.param)}</td><td class="mono">${esc(m.metric)}</td><td class="mono">${fmt(m.grad, 3)}</td><td>${bar(m.agree)}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">none yet</td></tr>'}</table></details>`;
+  };
+  knUI();
+  if (rev) $('#lprobe').onclick = async () => {
+    $('#lprobe').disabled = true;
+    try { const j = await api('POST', 'lab/probe', {}); const r = await pollJob(j, m => $('#pmsg').textContent = 'probing… ' + m); $('#pmsg').textContent = '';
+      const c = r.compare || {};
+      $('#lpout').innerHTML = `<p class="small">${r.simulations} simulations → ${r.objects.length} measured objects (proposed for review)${r.binding_added && r.binding_added.length ? `, ${r.binding_added.length} recipe symbols added to the vocabulary` : ''}.</p>
+        <p class="small"><b>Documents vs simulation</b>: agree ${(c.agree || []).length} · contradict ${(c.contradict || []).length} · untested ${(c.untested || []).length}</p>
+        ${(c.contradict || []).length ? `<div class="banner warn small">Contradicted by simulation: ${c.contradict.map(esc).join('; ')}</div>` : ''}<p class="small"><a href="#/compute/objects">Review them in Compute → Objects</a></p>`;
+      const d2 = await get('lab'); Object.assign(kn, d2.knowledge); knUI(); recipeUI();
+    } catch (e) { $('#pmsg').textContent = e.message; } finally { $('#lprobe').disabled = false; }
+  };
+
+  // experiment results shipped with the repository
+  const res = d.results || {}, out = [];
+  const NAMES = { default: 'default recipe', coordinate: 'coordinate search (blind)', random: 'random search (blind)', transfer: 'best recipe from training layouts', guided_text: 'guided: documents only', guided_sim: 'guided: simulation only', guided_both: 'guided: documents + simulation', guided_both_from_transfer: 'guided, started from transfer' };
+  for (const key of ['results_bench_test1', 'results_bench_test2']) {
+    const r = res[key]; if (!r || !r.summary) continue;
+    const S = r.summary, ks = Object.keys(S), mx = Math.max(...ks.map(k => S[k].mean_score));
+    const lays = Object.keys(r.rows || {});
+    out.push(`<h3>${key === 'results_bench_test1' ? 'Unseen layouts, set 1' : 'Unseen layouts, set 2'} — ${lays.length} layouts, budget ${r.budget} simulations per layout</h3>
+      <table><tr><th>strategy</th><th>mean score (lower is better)</th><th>vs default</th><th>wins vs coordinate</th><th>wins vs random</th></tr>${ks.map(k => `<tr><td>${esc(NAMES[k] || k)}</td><td><svg width="220" height="14"><rect x="0" y="2" width="${200 * S[k].mean_score / mx}" height="10" rx="2" fill="${k.startsWith('guided') ? 'var(--ok)' : 'var(--muted)'}"/></svg> <span class="mono small">${fmt(S[k].mean_score)}</span></td><td class="mono small">${k === 'default' ? '' : '−' + (100 * S[k].vs_default).toFixed(0) + '%'}</td><td class="small">${S[k].wins_vs_coordinate}/${lays.length}</td><td class="small">${S[k].wins_vs_random}/${lays.length}</td></tr>`).join('')}</table>
+      <details><summary class="small">Per layout</summary><table class="small"><tr><th>layout</th>${ks.map(k => `<th>${esc(k)}</th>`).join('')}</tr>${lays.map(l => { const row = r.rows[l], best = Math.min(...ks.map(k => row[k]));
+        return `<tr><td class="mono">${esc(l)}</td>${ks.map(k => `<td class="mono" style="${row[k] === best ? 'font-weight:700;color:var(--ok)' : ''}">${fmt(row[k])}</td>`).join('')}</tr>`; }).join('')}</table></details>`);
+  }
+  const ag = res.results_agent;
+  if (ag && ag.no_kb && ag.with_kb) {
+    const lays = Object.keys(ag.no_kb), m = k => lays.reduce((a, l) => a + ag[k][l].best, 0) / lays.length;
+    out.push(`<h3>LLM agent tuning the recipe — ${lays.length} layouts</h3><p class="small">Mean best score without the knowledge pack <b class="mono">${fmt(m('no_kb'))}</b>, with it <b class="mono">${fmt(m('with_kb'))}</b>; better on ${lays.filter(l => ag.with_kb[l] && ag.with_kb[l].best < ag.no_kb[l].best).length}/${lays.length} layouts (small sample, not significant).</p>`);
+  }
+  $('#lres').innerHTML = out.join('') || '<p class="muted">No experiment results found in <span class="mono">experiments/ilt_recipe/</span>.</p>';
+  $('#lres').insertAdjacentHTML('afterbegin', '<p class="small muted">Recorded runs of <span class="mono">experiments/ilt_recipe/run_bench.py</span> on layouts never used to build the knowledge. Each strategy gets the same simulation budget; guided strategies use the knowledge table. Details and statistics: <span class="mono">docs/experiment-ilt-recipe.md</span>.</p>');
+  run();
 };
 routes['404'] = async () => set('<div class="panel"><h1>Page not found</h1></div>');
 
