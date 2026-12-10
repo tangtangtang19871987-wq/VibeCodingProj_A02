@@ -216,6 +216,10 @@ def validate(o: dict, reg: Registry, kb: KB | None = None, require_evidence: boo
                 errs.append(f"evidence not found in the source: {bad}")
             elif any(e.get("check") == "fuzzy" for e in checked):
                 notes.append("some evidence matches only approximately — check it")
+            if good and any(e.get("check") in ("missing", "no_source") for e in checked):
+                # one citation is real, another is not: accepted on the real one, but the false one is reported
+                notes.append("evidence not found for: " + ", ".join(f"{e.get('path')}:{e.get('lines')}" for e in checked
+                                                                   if e.get("check") in ("missing", "no_source")))
     if k == "derived" and not o.get("proof"):
         errs.append("a derived object needs a proof")
     return {"ok": not errs, "errors": errs, "notes": notes, "object": o}

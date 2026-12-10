@@ -620,6 +620,17 @@ class Engine:
                                 "exprs": [c1["canonical"] + " " + c1.get("unit", ""), c2["canonical"] + " " + c2.get("unit", "")]})
         return out
 
+    def value_conflicts(self, tol: float = 0.01) -> list[dict]:
+        """Two values of the same symbol in the same scope that differ by more than `tol` (relative)."""
+        out = []
+        for i, a in enumerate(self.values):
+            for b in self.values[i + 1:]:
+                if a["symbol"] == b["symbol"] and O.scope_key(a.get("scope")) == O.scope_key(b.get("scope")) \
+                        and abs(a["si"] - b["si"]) > tol * max(abs(a["si"]), abs(b["si"]), 1e-300):
+                    out.append({"symbol": a["symbol"], "objects": [a["id"], b["id"]], "scope": a.get("scope") or {},
+                                "values": [f"{a['value']:g} {a.get('unit', '')}", f"{b['value']:g} {b.get('unit', '')}"]})
+        return out
+
     # ------------------------------------------------------------------ overview
     def summary(self) -> dict:
         return {"laws": len(self.laws), "values": len(self.values), "effects": len(self.effects),

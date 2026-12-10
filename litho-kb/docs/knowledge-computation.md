@@ -55,7 +55,7 @@ quantities, different values for one symbol and scope) are flagged `ambiguous` w
 Objects only one reading proposed are kept as *unconfirmed*: the readings differ mostly in what they pick, so
 silence is not disagreement.
 
-**The registry grows under control** (`kc/registry.py`, `registry_default.json`). A new symbol must have an
+**The registry grows under control** (`kc/registry.py`, `registry_core.json`, `packs/`). A new symbol must have an
 existing kind. Its name and every alias must not already name another symbol, which is the "is there already an
 equivalent?" check. An object may not re-declare an existing name with a different meaning. Scope keys are
 canonical (`source: EUV` becomes `technology: EUV`). Approving an object that brings vocabulary adds the
@@ -208,3 +208,61 @@ mainly in the answer score on these questions. It lies in:
 - **Software behaviour as a source.** Probes and collectors for an EDA tool's Python API (parameter lifecycle,
   conditional dependencies) fit the same object model: an observation becomes evidence; `requires`, `precedes`
   and `effective_only_in` facts are checked by the same rules. They need a real API to run against.
+
+
+## 7. The knowledge IR as a system: dependency graph, domain packs, query compiler, benchmark
+
+Four components turn the computation layer into a systematic intermediate representation:
+
+| Component | What it does | Module |
+|---|---|---|
+| Dependency graph with truth maintenance | Sources, objects, symbols and derived facts are typed nodes; *supports / defines / uses / asserts / derives / contradicts* are edges. `Why[x]` gives the derivation down to source lines (with a Mermaid chart), `Impact[x]` everything resting on a node, `Stale[]` the objects verified against an older source version and every fact on them. Derived facts are never stored, so recomputation after a change is exact. | `kc/ir.py` |
+| Domain packs | A domain-independent core (SI-complete kinds and units, predicates with reasoning properties, scope keys) plus a domain pack (symbols, operators, objectives). Packs are **induced** from the corpus (read → write → gate) and approved as a whole. **Dimension inference** types the untyped symbols from laws and values and re-validates; **bridge detection** flags symbols that join unrelated law groups (possible conflations of same-dimension concepts). | `kc/induce.py`, `kc/typeinfer.py`, `ir.bridges` |
+| Natural language → IR | The model translates a question into engine queries (reasoning first, then the query block), twice and independently. The engine computes, code writes the answer, and disagreement or failure means abstention. In Ask, this independent computation **cross-checks** the model's answer. | `kc/nlq.py` |
+| Error-injection benchmark | Known error kinds are injected into the approved objects; the benchmark reports detection per checker and false alarms on the clean set. | `kc/inject.py`, `lkb kc bench` |
+
+### Results
+
+**Pack induction (lithography corpus, core-only start, $0.02, no human edits).**
+- Coverage: all 15 symbols of the hand-written pack were induced, 13 with the same dimension, and all 4 hand-written objectives were reproduced; about 88 further symbols and 42 operators were induced as well.
+- Defects: untyped R, wrong aliases ("λ/NA", "standard deviation"), θ merged with the diffraction angle, and design parameters given as objectives.
+- Formalisation with the unedited induced pack: 285 objects (168 with the hand pack) and 9/10 law-checkable effects agreeing; the one disagreement came from the untyped R.
+- Dimension inference then typed R as a length. Validation rejected `C = sum(w·EPE²) + R` ("L² vs L") and "R = 0.4 x" — the two conflation objects — with no human involved.
+
+**Second domain (two short device documents written for the test, so a portability check, not a quality measurement).**
+- The run found two core gaps: there was no current dimension, and formula detection missed decimal coefficients. Both were fixed.
+- Induction then gave 22 symbols with correct kinds, all 5 laws formalised with no rejections, I_D computed correctly (1.44 mA), and 4/4 stated effects agreeing with the laws.
+- Bridge detection found the conflation of channel length with wire length (and of width), which had produced a spurious trade-off.
+- Across the three knowledge bases, bridge detection flagged 4 true conflations (ell, w, R, Delta) and 4 false positives (λ, n, EPE, m). It missed θ because both of its uses came from the same document.
+
+**Computational questions (47 in total: 20 used for development, 15 held out, 12 held out after a second round of fixes; ground truth by independent arithmetic).**
+
+| | Development (20) | Held out 1 (15) | Held out 2 (12) |
+|---|---|---|---|
+| Plain answering (retrieval + model) | 20/20 | 14/15 | 12/12 |
+| NL → IR (final version) | 16 correct, 3 abstained, 1 wrong | 13 correct, 2 wrong | 9 correct, 2 abstained, 1 wrong |
+
+The compiler is **not** more accurate than the model on single-formula arithmetic. Its errors are mistranslations: a ratio written the wrong way round, a missing per-side scope, and an NA limit that differs by technology but is not known to the vocabulary. Two independent translations turn most of these into abstentions.
+
+Its distinctive value is elsewhere. The plain answers' only two errors were infeasible configurations presented as answers (NA = 2.9, NA = 3.2), and the engine flagged both. Hence the design: the engine **cross-checks** the model's answer ("verified by computation" / "the engine computes a different result") rather than replacing it. On these questions, every plain-answer error would have been flagged, at about 3 false alarms in 47.
+
+**Error injection (60 approved lithography objects, 120 injections).**
+
+| Error kind | Detected | Checker |
+|---|---|---|
+| Contradicting constraint | 11/11 | constraint conflicts |
+| Conflicting value in the same scope | 12/12 | value conflicts |
+| Wrong unit; out-of-range value; misspelled symbol | 12/12 | gate |
+| Effect flipped or swapped where a law covers it | 4/4 | consistency |
+| Fabricated quote | 60/60 | gate / evidence notes |
+| Same-dimension conflation | 1/1 | bridges |
+| Wrong exponent | 3/6 | gate (exponents of dimensionless symbols pass) |
+| Wrong numeric coefficient | 0/2 | none (blind spot) |
+| Effect flipped where no law covers it | 0/12 | none (blind spot) |
+
+Overall, 103 of the 106 injections of the kinds the checkers are designed for were detected (97 %), and 103 of 120 injections in all (86 %). The clean set raised one false alarm (a bridge on λ). Several kinds have only 2–7 cases, so these numbers show the mechanisms working, not precise rates.
+
+The blind spots point to the next evidence sources:
+- numerical consistency of laws with measured values;
+- simulation for effects that no formula covers;
+- text that encodes exponents ("inversely proportional to the square").

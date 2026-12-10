@@ -124,6 +124,10 @@ def _kc(kb, cards, me, args):
         print(r.get("answer_md") or f"ABSTAINED: {r.get('reason')}")
         print("queries:", r.get("queries"), "errors:", r.get("errors", []))
         return None
+    if op == "bench":  # error-injection benchmark of the checkers on the approved objects
+        A.require(me, "reviewer")
+        from .kc import inject
+        return _out(inject.run(kb), args)
     if op == "typeinfer":  # dimensions implied by laws and values; then re-validate (exposes conflations)
         A.require(me, "admin")
         from .kc import typeinfer as TI
@@ -319,7 +323,7 @@ def main(argv=None) -> None:
     s = sub.add_parser("kc", help="knowledge computation: status | formalize [PATHS] | list | show ID | approve|reject ID [-m] | "
                                   "q 'Evaluate[R, {NA -> 0.55, k1 -> 0.3, lambda -> 13.5 nm}]' | review | registry")
     s.add_argument("op", choices=["status", "formalize", "list", "show", "approve", "reject", "q", "review", "registry",
-                                  "induce", "packs", "pack-approve", "typeinfer", "bridges", "ask"])
+                                  "induce", "packs", "pack-approve", "typeinfer", "bridges", "ask", "bench"])
     s.add_argument("--name", default="induced", help="induce: name of the induced domain pack")
     s.add_argument("args", nargs="*")
     s.add_argument("-m", "--message", default="")

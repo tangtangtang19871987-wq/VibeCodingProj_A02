@@ -88,6 +88,8 @@ The streaming client aborts degenerate output (a long whitespace run or one shor
 
 Knowledge as computable expressions, not only text: laws (`R = k1 * lambda / NA`), values with units and scope, typed effects (`decreases(NA, DOF)`), constraints and rules, in a controlled vocabulary of typed symbols (kinds with dimensions, aliases in Chinese and English, operators with signatures, predicates with reasoning properties). The model only proposes (`lkb kc formalize`); a deterministic gate checks grammar, names, dimensions, argument types and verbatim evidence, and a reviewer approves. The engine (SymPy, no model) evaluates with unit conversion and scope, solves, differentiates (sign, elasticity), applies the chain rule along the dataflow, derives effects from formulas, checks stated effects against them, finds trade-offs with proofs (three-valued rules: unknown never fires, rebuttals block, scopes never mix), and checks constraints. A Wolfram-style query language (`Evaluate[R, {NA -> 0.55, k1 -> 0.3}, {technology -> EUV}]`, `D[DOF, NA]`, `TradeOffs[]`, `Chain[F, m]`, `Check[...]`) is available in the CLI, the API, the Web UI (Compute) and MCP (`compute`); the Ask graph has a `compute` node that hands derived results, with source quotes, to the answer.
 
+As a system (section 7 of the document): a dependency graph with truth maintenance (`Why`, `Impact`, `Stale`), domain packs induced from the corpus over an SI-complete core (with dimension inference and bridge detection for conflations), natural language → IR queries with double translation and abstention (used to cross-check answers), and an error-injection benchmark (`lkb kc bench`).
+
 Retrieval: one short planning call splits a question into aspects with bilingual search terms; each aspect is searched separately and gets at least one section (`queryplan.py`; section recall 0.59–0.69 → 0.80).
 
 ## 2. Two-layer knowledge structure
@@ -312,6 +314,7 @@ lkb doctor     lkb refresh [--apply --limit N]     lkb retrieve QUESTION… [--c
 lkb ontology propose [--from PID --feedback TXT]|list|show PID|approve|reject|comment PID -m TXT|export|import FILE
 lkb kc status|formalize [PATHS…] [--limit N --force]|list [--status S --kind K]|show ID|approve|reject ID [-m]|registry
 lkb kc q 'Evaluate[R, {NA -> 0.55, k1 -> 0.3, lambda -> 13.5 nm}]' [--preview]     lkb kc review
+lkb kc induce [PATHS…] [--name N] | packs | pack-approve FILE | typeinfer | bridges | ask QUESTION… | bench
 ```
 The CLI acts as `--user` (or `LKB_USER`) under the same role and workflow rules (anyone who can run the CLI already has file permissions on the data directory, so its claimed identity is trusted).
 
@@ -356,7 +359,7 @@ The whole directory can go straight into git for backup and diff-based auditing.
 | `lithokb/entities.py` | Ontology-guided extraction of instances and typed relations |
 | `lithokb/artifacts.py` · `units.py` | Evidence forms of sections and questions · functional units from the entity graph |
 | `lithokb/queryplan.py` | Question → aspects with bilingual search terms (cached), per-aspect section search and coverage |
-| `lithokb/kc/` | Knowledge computation: `expr` (grammar, dimensions, SymPy bridge), `registry` (typed vocabulary), `objects` (schema, validation, store, review), `engine` (evaluate, solve, sensitivity, chain rule, consistency, constraints), `rules` (three-valued forward chaining), `lang` (query language), `formalize` (LLM proposals → gate), `context` (computed items for a question) |
+| `lithokb/kc/` | Knowledge computation: `ir` (dependency graph, truth maintenance, bridges), `induce` / `typeinfer` (domain packs, dimension inference), `nlq` (natural language → queries, cross-check), `inject` (error-injection benchmark), `expr` (grammar, dimensions, SymPy bridge), `registry` (core + packs), `objects` (schema, validation, store, review), `engine` (evaluate, solve, sensitivity, chain rule, consistency, constraints), `rules` (three-valued forward chaining), `lang` (query language), `formalize` (LLM proposals → gate), `context` (computed items for a question) |
 | `lithokb/retrieve.py` | Model-free context pack (cards, sections, facts, themes) |
 | `lithokb/doctor.py` | Health check and dependency-ordered refresh of derived structures |
 | `lithokb/fsck.py` · `bench.py` | File consistency check and repair · performance benchmark |

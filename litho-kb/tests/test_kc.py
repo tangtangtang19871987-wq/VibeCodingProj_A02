@@ -399,6 +399,21 @@ class TestNaturalLanguageQueries(KCBase):
                                13.5, places=3)
 
 
+class TestInjectionBenchmark(KCBase):
+    def test_checkers_catch_designed_errors_and_report_blind_spots(self):
+        from lithokb.kc import inject
+        self.base()
+        self.admit({"kind": "effect", "predicate": "decreases", "args": ["NA", "DOF"],
+                    "evidence": ev("Raising NA reduces the depth of focus.", "11")})
+        r = inject.run(self.kb)
+        by = r["by_kind"]
+        self.assertEqual(by["effect sign flipped"]["rate"], 1.0)                  # contradicts DOF = k2*lambda/NA^2
+        self.assertEqual(by["value: conflicting duplicate in the same scope"]["rate"], 1.0)
+        self.assertEqual(by["fabricated quote"]["rate"], 1.0)
+        self.assertEqual(by["law: wrong numeric coefficient (no checker designed for it)"]["detected"], 0)  # a blind spot
+        self.assertEqual(r["false_alarms_on_clean_set"], {})
+
+
 class TestAskIntegration(KCBase):
     def test_question_with_numbers_is_computed_and_reaches_the_answer_prompt(self):
         from test_lkb import user
