@@ -83,7 +83,20 @@ class Engine:
 
     def _unit_of(self, symbol):
         d = self.reg.dim_of(symbol)
-        return DISPLAY_UNIT.get(str(d).replace("·", "*"), "") if not d.any else ""
+        if d.any or d.dimensionless:
+            return ""
+        u = DISPLAY_UNIT.get(str(d).replace("·", "*"))
+        if u:
+            return u
+        # any other dimension: the registry's SI unit for it (factor 1), e.g. A, V, W, F
+        for name, (f, dim) in self.reg.data["units"].items():
+            if float(f) == 1.0:
+                try:
+                    if X.Dim.parse(dim) == d:
+                        return name
+                except Exception:  # noqa: BLE001
+                    continue
+        return ""
 
     def _fmt(self, si, symbol):
         u = self._unit_of(symbol)

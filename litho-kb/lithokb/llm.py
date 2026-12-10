@@ -276,6 +276,16 @@ def _mock(system: str, user: str) -> LLMResult:
         text, note = _mock_topics(user)
     elif "[[LKB:INDEX]]" in system:
         text, note = _mock_index(user)
+    elif "[[LKB:INDUCE-READ]]" in system:
+        text, note = "1. (mock) quantities noted.", "induction notes"
+    elif "[[LKB:INDUCE]]" in system:
+        syms = {}
+        for m in re.finditer(r'<section path="([^"]+)"[^>]*>(.*?)</section>', user, re.S):
+            for ln in re.finditer(r"^\s*(\d+)\|(.*)$", m.group(2), re.M):
+                for eq in re.finditer(r"\b([A-Z][A-Za-z0-9]*)\s*=", ln.group(2)):
+                    syms.setdefault(eq.group(1), {"kind": "generic", "label": f"quantity {eq.group(1)}", "aliases": [],
+                                                  "evidence": {"path": m.group(1), "lines": ln.group(1), "quote": eq.group(0)}})
+        text, note = _fence({"symbols": syms, "operators": {}, "objectives": {}}), "symbols from equations"
     elif "[[LKB:READ]]" in system:
         text, note = "1. (mock) the sections were read; no further notes.", "reading notes"
     elif "[[LKB:FORMALIZE]]" in system:

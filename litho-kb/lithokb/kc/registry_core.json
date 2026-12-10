@@ -17,7 +17,20 @@
   "time": {"dim": "T", "positive": true, "label": "time"},
   "frequency": {"dim": "T^-1", "positive": true, "label": "frequency"},
   "cost": {"dim": "*", "label": "optimisation cost (dimension follows its terms)"},
-  "generic": {"dim": "*", "label": "quantity of unspecified dimension"}
+  "generic": {"dim": "*", "label": "quantity of unspecified dimension"},
+  "voltage": {"dim": "E/A/T", "label": "electric potential (V)"},
+  "current": {"dim": "A", "label": "electric current (A)", "positive": true},
+  "resistance": {"dim": "E/A^2/T", "label": "electric resistance (ohm)", "positive": true},
+  "capacitance": {"dim": "A^2*T^2/E", "label": "capacitance (F)", "positive": true},
+  "power": {"dim": "E/T", "label": "power (W)", "positive": true},
+  "energy": {"dim": "E", "label": "energy (J)", "positive": true},
+  "temperature": {"dim": "K", "label": "temperature (K)", "positive": true},
+  "resistivity": {"dim": "E*L/A^2/T", "label": "electrical resistivity (ohm m)", "positive": true},
+  "resistance_per_length": {"dim": "E/A^2/T/L", "label": "resistance per unit length", "positive": true},
+  "capacitance_per_length": {"dim": "A^2*T^2/E/L", "label": "capacitance per unit length; permittivity", "positive": true},
+  "capacitance_per_area": {"dim": "A^2*T^2/E/L^2", "label": "capacitance per unit area", "positive": true},
+  "mobility": {"dim": "L^2*A/E", "label": "carrier mobility (m^2/(V s))", "positive": true},
+  "mass": {"dim": "M", "label": "mass", "positive": true}
  },
  "units": {
   "pm": [1e-12, "L"],
@@ -47,29 +60,42 @@
   "Hz": [1, "T^-1"],
   "kHz": [1000.0, "T^-1"],
   "GHz": [1000000000.0, "T^-1"],
-  "a.u.": [1, "I"]
- },
- "symbols": {
-  "lambda": {"kind": "wavelength", "label": "exposure wavelength", "aliases": ["\u03bb", "wavelength", "\u6ce2\u957f", "\u66dd\u5149\u6ce2\u957f"]},
-  "NA": {"kind": "numerical_aperture", "label": "numerical aperture of the projection lens", "aliases": ["numerical aperture", "\u6570\u503c\u5b54\u5f84"]},
-  "k1": {"kind": "factor", "label": "k1 process factor (resolution)", "aliases": ["k\u2081", "\u5de5\u827a\u56e0\u5b50", "process factor"]},
-  "k2": {"kind": "factor", "label": "k2 process factor (depth of focus)", "aliases": ["k\u2082"]},
-  "R": {"kind": "length", "label": "resolution limit as a LENGTH: smallest resolvable half-pitch (CD). Smaller R = better resolution, so improving resolution DECREASES R", "aliases": ["resolution", "\u5206\u8fa8\u7387", "half-pitch", "\u534a\u5468\u671f", "\u6700\u5c0f\u7279\u5f81\u5c3a\u5bf8"]},
-  "DOF": {"kind": "length", "label": "depth of focus", "aliases": ["depth of focus", "\u7126\u6df1"]},
-  "n": {"kind": "refractive_index", "label": "refractive index of the medium", "aliases": ["refractive index", "\u6298\u5c04\u7387"]},
-  "theta": {"kind": "angle", "range": [0, 1.5707963], "label": "maximum acceptance half-angle", "aliases": ["\u03b8", "\u6536\u5149\u89d2"]},
-  "EPE": {"kind": "length", "label": "edge placement error at an evaluation point", "aliases": ["edge placement error", "\u8fb9\u7f18\u653e\u7f6e\u8bef\u5dee"]},
-  "F": {"kind": "cost", "label": "optimisation cost / objective function", "aliases": ["cost function", "objective function", "\u4ee3\u4ef7\u51fd\u6570", "\u76ee\u6807\u51fd\u6570"]},
-  "w": {"kind": "weight", "label": "weight of an evaluation point", "aliases": ["\u6743\u91cd"]},
-  "reg_weight": {"kind": "weight", "label": "regularisation coefficient", "aliases": ["regularization coefficient", "\u6b63\u5219\u5316\u7cfb\u6570"]},
-  "m": {"kind": "field", "label": "mask (transmission or edge positions)", "aliases": ["mask", "\u63a9\u6a21"]},
-  "I": {"kind": "intensity", "label": "aerial image intensity", "aliases": ["aerial image", "\u7a7a\u95f4\u50cf", "\u5149\u5f3a"]},
-  "dose": {"kind": "dose", "label": "exposure dose", "aliases": ["\u66dd\u5149\u5242\u91cf", "\u5242\u91cf"]}
- },
- "operators": {
-  "Image": {"inputs": ["field"], "output": "intensity", "label": "imaging model: mask \u2192 aerial image (Hopkins / SOCS)"},
-  "Resist": {"inputs": ["intensity"], "output": "field", "label": "resist model: aerial image \u2192 resist image"},
-  "Reg": {"inputs": ["field"], "output": "generic", "label": "regulariser of the mask (complexity / manufacturability)"}
+  "a.u.": [1, "I"],
+  "V": [1, "E/A/T"],
+  "mV": [0.001, "E/A/T"],
+  "kV": [1000.0, "E/A/T"],
+  "A": [1, "A"],
+  "mA": [0.001, "A"],
+  "uA": [1e-06, "A"],
+  "\u03bcA": [1e-06, "A"],
+  "Ohm": [1, "E/A^2/T"],
+  "\u03a9": [1, "E/A^2/T"],
+  "kOhm": [1000.0, "E/A^2/T"],
+  "k\u03a9": [1000.0, "E/A^2/T"],
+  "F": [1, "A^2*T^2/E"],
+  "uF": [1e-06, "A^2*T^2/E"],
+  "nF": [1e-09, "A^2*T^2/E"],
+  "pF": [1e-12, "A^2*T^2/E"],
+  "fF": [1e-15, "A^2*T^2/E"],
+  "W": [1, "E/T"],
+  "mW": [0.001, "E/T"],
+  "uW": [1e-06, "E/T"],
+  "J": [1, "E"],
+  "mJ": [0.001, "E"],
+  "eV": [1.602176634e-19, "E"],
+  "K": [1, "K"],
+  "Ohm*m": [1, "E*L/A^2/T"],
+  "\u03a9\u00b7m": [1, "E*L/A^2/T"],
+  "\u03a9*m": [1, "E*L/A^2/T"],
+  "F/m": [1, "A^2*T^2/E/L"],
+  "fF/um": [1e-09, "A^2*T^2/E/L"],
+  "Ohm/um": [1000000.0, "E/A^2/T/L"],
+  "F/m^2": [1, "A^2*T^2/E/L^2"],
+  "cm^2/Vs": [0.0001, "L^2*A/E"],
+  "cm2/Vs": [0.0001, "L^2*A/E"],
+  "kg": [1, "M"],
+  "g": [0.001, "M"],
+  "MHz": [1000000.0, "T^-1"]
  },
  "predicates": {
   "depends_on": {"args": ["any", "any"], "transitive": true, "label": "value depends on"},
@@ -98,10 +124,13 @@
   "tool": ["scanner", "machine", "writer"],
   "approximation": ["model", "regime", "assumption"]
  },
+ "symbols": {
+
+ },
+ "operators": {
+
+ },
  "objectives": {
-  "R": "minimize",
-  "DOF": "maximize",
-  "EPE": "minimize",
-  "F": "minimize"
+
  }
 }

@@ -105,7 +105,7 @@ def parse(q: str):
 
 
 HEADS = ("Evaluate", "Solve", "D", "Chain", "TradeOffs", "Explain", "Check", "Consistency", "Pending", "Laws", "Symbols",
-         "Why", "Impact", "Stale", "Graph")
+         "Why", "Impact", "Stale", "Graph", "Bridges")
 
 
 def run(engine: Engine, q: str) -> dict:
@@ -142,6 +142,9 @@ def run(engine: Engine, q: str) -> dict:
     if head == "Check":
         return {"head": head, "results": engine.check(a[0] or {}, a[1] or {}),
                 "conflicts": engine.constraint_conflicts()}
+    if head == "Bridges":
+        from . import ir
+        return {"head": head, "bridges": ir.bridges(list(engine.objects.values()))}
     if head in ("Why", "Impact", "Stale", "Graph"):
         from . import ir
         g = ir.build(engine.kb, engine=engine)

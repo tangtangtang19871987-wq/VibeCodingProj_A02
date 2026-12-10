@@ -1,0 +1,32 @@
+{
+ "name": "lithography",
+ "description": "Hand-written vocabulary for optical lithography and OPC / ILT / SMO (the reference pack).",
+ "symbols": {
+  "lambda": {"kind": "wavelength", "label": "exposure wavelength", "aliases": ["\u03bb", "wavelength", "\u6ce2\u957f", "\u66dd\u5149\u6ce2\u957f"]},
+  "NA": {"kind": "numerical_aperture", "label": "numerical aperture of the projection lens", "aliases": ["numerical aperture", "\u6570\u503c\u5b54\u5f84"]},
+  "k1": {"kind": "factor", "label": "k1 process factor (resolution)", "aliases": ["k\u2081", "\u5de5\u827a\u56e0\u5b50", "process factor"]},
+  "k2": {"kind": "factor", "label": "k2 process factor (depth of focus)", "aliases": ["k\u2082"]},
+  "R": {"kind": "length", "label": "resolution limit as a LENGTH: smallest resolvable half-pitch (CD). Smaller R = better resolution, so improving resolution DECREASES R", "aliases": ["resolution", "\u5206\u8fa8\u7387", "half-pitch", "\u534a\u5468\u671f", "\u6700\u5c0f\u7279\u5f81\u5c3a\u5bf8"]},
+  "DOF": {"kind": "length", "label": "depth of focus", "aliases": ["depth of focus", "\u7126\u6df1"]},
+  "n": {"kind": "refractive_index", "label": "refractive index of the medium", "aliases": ["refractive index", "\u6298\u5c04\u7387"]},
+  "theta": {"kind": "angle", "range": [0, 1.5707963], "label": "maximum acceptance half-angle", "aliases": ["\u03b8", "\u6536\u5149\u89d2"]},
+  "EPE": {"kind": "length", "label": "edge placement error at an evaluation point", "aliases": ["edge placement error", "\u8fb9\u7f18\u653e\u7f6e\u8bef\u5dee"]},
+  "F": {"kind": "cost", "label": "optimisation cost / objective function", "aliases": ["cost function", "objective function", "\u4ee3\u4ef7\u51fd\u6570", "\u76ee\u6807\u51fd\u6570"]},
+  "w": {"kind": "weight", "label": "weight of an evaluation point", "aliases": ["\u6743\u91cd"]},
+  "reg_weight": {"kind": "weight", "label": "regularisation coefficient", "aliases": ["regularization coefficient", "\u6b63\u5219\u5316\u7cfb\u6570"]},
+  "m": {"kind": "field", "label": "mask (transmission or edge positions)", "aliases": ["mask", "\u63a9\u6a21"]},
+  "I": {"kind": "intensity", "label": "aerial image intensity", "aliases": ["aerial image", "\u7a7a\u95f4\u50cf", "\u5149\u5f3a"]},
+  "dose": {"kind": "dose", "label": "exposure dose", "aliases": ["\u66dd\u5149\u5242\u91cf", "\u5242\u91cf"]}
+ },
+ "operators": {
+  "Image": {"inputs": ["field"], "output": "intensity", "label": "imaging model: mask \u2192 aerial image (Hopkins / SOCS)"},
+  "Resist": {"inputs": ["intensity"], "output": "field", "label": "resist model: aerial image \u2192 resist image"},
+  "Reg": {"inputs": ["field"], "output": "generic", "label": "regulariser of the mask (complexity / manufacturability)"}
+ },
+ "objectives": {
+  "R": "minimize",
+  "DOF": "maximize",
+  "EPE": "minimize",
+  "F": "minimize"
+ }
+}

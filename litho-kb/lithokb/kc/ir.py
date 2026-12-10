@@ -192,6 +192,47 @@ def build(kb: KB, include_proposed: bool = False, engine: Engine | None = None) 
     return g
 
 
+def bridges(objects: list[dict]) -> list[dict]:
+    """Possible conflations from the structure of the law graph alone (no domain knowledge).
+
+    Laws are connected when they share a symbol. A symbol whose removal splits the laws that use it into
+    groups that share nothing else — and whose groups come from different sources — is a *bridge*: either one
+    concept that genuinely links two topics, or two concepts merged under one name. Observed: `ell` was both a
+    MOSFET channel length and an interconnect length (the engine then derived "longer reduces leakage but
+    increases delay"); `R` was both the resolution limit and a regularisation term. Same dimension, so dimension
+    inference cannot see it; the graph can. Bridges are warnings for review, never rejections."""
+    laws = [o for o in objects if o["kind"] == "law" and o.get("status") != "rejected"]
+    uses = {o["id"]: set([o["defines"]] + list(o.get("inputs", []))) for o in laws}
+    src = {o["id"]: {e.get("path") for e in o.get("evidence", [])} for o in laws}
+    out = []
+    for sym in sorted({s for u in uses.values() for s in u}):
+        group = [lid for lid, u in uses.items() if sym in u]
+        if len(group) < 2:
+            continue
+        # connected components of the group's laws when `sym` is ignored
+        comp, parent = {}, {lid: lid for lid in group}
+
+        def find(x):
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+        for i, a in enumerate(group):
+            for b in group[i + 1:]:
+                if (uses[a] & uses[b]) - {sym}:
+                    parent[find(a)] = find(b)
+        for lid in group:
+            comp.setdefault(find(lid), []).append(lid)
+        if len(comp) < 2:
+            continue
+        parts = list(comp.values())
+        srcs = [set().union(*(src[x] for x in p)) for p in parts]
+        if all(not (srcs[i] & srcs[j]) for i in range(len(parts)) for j in range(i + 1, len(parts))):
+            out.append({"symbol": sym, "groups": [[next(o.get("canonical") for o in laws if o["id"] == x) for x in p]
+                                                  for p in parts], "sources": [sorted(x) for x in srcs]})
+    return out
+
+
 def stale(kb: KB, g: IRGraph | None = None, include_proposed: bool = True) -> dict:
     """Truth maintenance after source changes: objects verified against an older source version, and every
     derived fact that rests on them."""
@@ -217,4 +258,4 @@ def _label(o: dict) -> str:
     return f"{o.get('canonical') or o.get('expr')} {o.get('unit', '')}".strip()
 
 
-__all__ = ["IRGraph", "build", "stale"]
+__all__ = ["IRGraph", "build", "stale", "bridges"]

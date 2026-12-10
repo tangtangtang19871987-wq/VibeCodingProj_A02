@@ -8,7 +8,8 @@
               sign for monotone effects)
   objectives  which direction is "better" for a quantity (minimise R, maximise DOF) — used to compute trade-offs
 
-The shipped default (registry_default.json) is merged with the knowledge base's own compute/registry.json. New
+A domain-independent core (registry_core.json) is merged with a domain pack (packs/<name>.json, shipped or
+induced from the corpus by kc/induce.py) and with the knowledge base's own compute/registry.json. New
 symbols and operators enter only through validated additions (kind must exist; the name and every alias must
 not collide with an existing symbol's name or alias — the "is there already an equivalent?" check), so the
 vocabulary grows under control instead of the model inventing fields.
@@ -23,7 +24,8 @@ from pathlib import Path
 from ..store import KB, atomic_write
 from .expr import Dim, ExprError
 
-_DEFAULT = Path(__file__).with_name("registry_default.json")
+_CORE = Path(__file__).with_name("registry_core.json")
+_PACKS = Path(__file__).with_name("packs")
 SECTIONS = ("kinds", "units", "symbols", "operators", "predicates", "objectives", "scope_keys")
 _NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,40}$")
 
@@ -47,8 +49,22 @@ class Registry:
 
     # ------------------------------------------------------------------ loading
     @classmethod
-    def load(cls, kb: KB | None = None) -> "Registry":
-        data = json.loads(_DEFAULT.read_text("utf-8"))
+    def load(cls, kb: KB | None = None, pack: str | None = None) -> "Registry":
+        """core (domain-independent: kinds, units, predicates, scope keys) + a domain pack (symbols, operators,
+        objectives, extra kinds) + the knowledge base's own additions. The pack is named by `kc.pack` in the
+        configuration ("lithography" by default; "core" for none); a pack in <kb>/compute/packs/ (for example an
+        induced one) takes precedence over a shipped pack of the same name."""
+        data = json.loads(_CORE.read_text("utf-8"))
+        name = pack or ((kb.config.get("kc", {}) if kb is not None else {}).get("pack") or "lithography")
+        if name not in ("core", "none"):
+            p = (kb.root / "compute" / "packs" / f"{name}.json") if kb is not None else None
+            if p is None or not p.exists():
+                p = _PACKS / f"{name}.json"
+            if p.exists():
+                pk = json.loads(p.read_text("utf-8"))
+                for sec in SECTIONS:
+                    data[sec] = {**data.get(sec, {}), **(pk.get(sec) or {})}
+                data["pack"] = name
         if kb is not None and _path(kb).exists():
             try:
                 own = json.loads(_path(kb).read_text("utf-8"))

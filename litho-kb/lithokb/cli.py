@@ -105,6 +105,26 @@ def _kc(kb, cards, me, args):
                      "blocked": r["blocked"], "pending": r["pending"]}, args)
     if op == "registry":
         return _out(Registry.load(kb).data, args)
+    if op == "induce":  # domain pack from the corpus (read → write → gate), as a proposal file
+        A.require(me, "admin")
+        from .compiler import llm_config
+        from .kc.induce import Inducer
+        return _out(Inducer(kb, Compiler(kb, cards)).run(me["name"], llm_config(kb, args.backend, args.model),
+                                                         args.name, a or None, limit_batches=args.limit), args)
+    if op == "typeinfer":  # dimensions implied by laws and values; then re-validate (exposes conflations)
+        A.require(me, "admin")
+        from .kc import typeinfer as TI
+        return _out(TI.apply(kb), args)
+    if op == "bridges":  # possible conflations from the structure of the law graph
+        from .kc import ir
+        return _out(ir.bridges(KO.load_all(kb, ("approved", "proposed"))), args)
+    if op == "packs":
+        d = kb.root / "compute" / "packs"
+        return _out([p.name for p in sorted(d.glob("*.json"))] if d.exists() else [], args)
+    if op == "pack-approve":
+        A.require(me, "admin")
+        from .kc.induce import approve
+        return _out(approve(kb, a[0], me["name"]), args)
     return None
 
 
@@ -285,7 +305,9 @@ def main(argv=None) -> None:
     s.add_argument("--model")
     s = sub.add_parser("kc", help="knowledge computation: status | formalize [PATHS] | list | show ID | approve|reject ID [-m] | "
                                   "q 'Evaluate[R, {NA -> 0.55, k1 -> 0.3, lambda -> 13.5 nm}]' | review | registry")
-    s.add_argument("op", choices=["status", "formalize", "list", "show", "approve", "reject", "q", "review", "registry"])
+    s.add_argument("op", choices=["status", "formalize", "list", "show", "approve", "reject", "q", "review", "registry",
+                                  "induce", "packs", "pack-approve", "typeinfer", "bridges"])
+    s.add_argument("--name", default="induced", help="induce: name of the induced domain pack")
     s.add_argument("args", nargs="*")
     s.add_argument("-m", "--message", default="")
     s.add_argument("--status", dest="kc_status", help="list: proposed|approved|rejected")

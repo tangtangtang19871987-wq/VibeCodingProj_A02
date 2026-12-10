@@ -296,6 +296,68 @@ class TestIRGraph(KCBase):
         self.assertTrue(st["stale_objects"] and "fact:decreases(NA, DOF)" in st["stale_facts"])
 
 
+class TestDomainPacks(KCBase):
+    def test_core_only_registry_and_pack_induction_with_mock(self):
+        import json as _j
+        from lithokb.cards import Cards
+        from lithokb.compiler import Compiler
+        from lithokb.kc.induce import Inducer, approve
+        core = Registry.load(self.kb, pack="core")
+        self.assertEqual(core.symbols, {})                   # the core knows no domain quantities
+        self.assertIn("length", core.data["kinds"])
+        self.assertIn("NA", Registry.load(self.kb).symbols)  # the lithography pack is the default
+        cards = Cards(self.kb)
+        r = Inducer(self.kb, Compiler(self.kb, cards)).run("admin", {**self.kb.config["llm"], "backend": "mock"}, "optics")
+        self.assertEqual(r["status"], "done", r)
+        self.assertGreaterEqual(r["symbols_accepted"], 2)   # R and DOF from the equations
+        res = approve(self.kb, r["proposal"], "admin")
+        self.assertEqual(res["pack"], "optics")
+        reg = Registry.load(self.kb)
+        self.assertEqual(reg.data.get("pack"), "optics")
+        self.assertIn("DOF", reg.symbols)
+        self.assertNotIn("NA", reg.symbols)                  # only what was induced
+        prop = _j.loads((self.kb.root / "compute" / "packs" / r["proposal"]).read_text())
+        self.assertEqual(prop["status"], "approved")
+
+    def test_merge_unites_aliases_and_rejects_collisions(self):
+        from lithokb.cards import verify_evidence
+        from lithokb.kc.induce import merge_and_validate
+        core = Registry.load(self.kb, pack="core")
+        parts = [{"symbols": {"lambda": {"kind": "wavelength", "label": "wavelength", "aliases": ["wavelength"]}}},
+                 {"symbols": {"wl": {"kind": "wavelength", "label": "exposure wavelength", "aliases": ["wavelength", "lam"]},
+                              "R": {"kind": "length", "label": "resolution", "aliases": ["resolution"]}},
+                  "objectives": {"resolution": "minimize"}}]
+        pack, rep = merge_and_validate(self.kb, core, parts, verify_evidence)
+        self.assertEqual(sorted(pack["symbols"]), ["R", "lambda"])           # wl was the same quantity
+        self.assertIn("lam", pack["symbols"]["lambda"]["aliases"])
+        self.assertEqual(pack["objectives"], {"R": "minimize"})
+
+
+class TestTypeInferenceAndBridges(KCBase):
+    def test_inferred_dimension_exposes_a_conflation(self):
+        from lithokb.kc import typeinfer as TI
+        from lithokb.kc.registry import add
+        # a pack where the resolution symbol has no dimension, as an induced pack once had
+        add(self.kb, "symbols", "Res", {"kind": "generic", "label": "resolution", "aliases": ["resolution limit"]})
+        add(self.kb, "symbols", "Cost", {"kind": "cost", "label": "cost"})
+        self.admit({"kind": "law", "expr": "Res = k1 * lambda / NA", "evidence": ev("R = k1 · λ / NA", "5")})
+        self.admit({"kind": "law", "expr": "Cost = sum(w * EPE^2) + Res", "evidence": ev("R = k1", "5")})  # passes: Res untyped
+        r = TI.apply(self.kb)
+        self.assertEqual(r["assigned"]["Res"]["dim"], "L")
+        self.assertEqual(len(r["now_invalid"]), 1)
+        self.assertIn("different dimensions", r["now_invalid"][0]["errors"][0])
+
+    def test_bridge_symbol_between_unrelated_law_groups(self):
+        from lithokb.kc import ir
+        mk = lambda e, p: {"kind": "law", "id": e, "canonical": e, "defines": e.split(" = ")[0],  # noqa: E731
+                           "inputs": [x for x in __import__("re").findall(r"[A-Za-z_]\w*", e.split(" = ")[1])],
+                           "evidence": [{"path": p}]}
+        objs = [mk("I_D = mu * w / ell", "mosfet.md"), mk("tau = R_w * C_w * ell", "wires.md"),
+                mk("R = k1 * lam / NA", "optics.md"), mk("DOF = k2 * lam / NA", "optics.md")]
+        b = {x["symbol"] for x in ir.bridges(objs)}
+        self.assertEqual(b, {"ell"})   # lam and NA are shared within one topic: not bridges
+
+
 class TestAskIntegration(KCBase):
     def test_question_with_numbers_is_computed_and_reaches_the_answer_prompt(self):
         from test_lkb import user
