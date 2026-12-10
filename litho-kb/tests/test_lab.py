@@ -70,35 +70,87 @@ class TestILT(unittest.TestCase):
         self.assertLess(r_tv["mrc"], r["mrc"])                       # TV regularisation: fewer rule violations
 
 
-class TestLabKnowledge(unittest.TestCase):
-    def test_probe_objects_pass_the_gate_and_compare_with_text(self):
+class TestTaskBinding(unittest.TestCase):
+    """kc.task on a synthetic program: nothing in the binding layer may depend on the lab."""
+
+    @staticmethod
+    def toy():
+        from lithokb.kc.task import TaskSpec
+        # instances of two kinds: for kind "a" raising x lowers err, for kind "b" it raises it
+        def ev(inst, prm):
+            k = 1.0 if inst.startswith("a") else -1.0
+            err = 5.0 - k * 2.0 * prm["x"] + 0.5 * prm["y"] + (0.0 if inst.startswith("a") else 3.0)
+            return {"err": err, "spread": 1.0 + 0.2 * prm["y"]}
+        return TaskSpec(name="toy", description="a toy program", objective=lambda m: m["err"] + 0.5 * m["spread"],
+                        params={"x": {"low": 0.0, "high": 1.0, "default": 0.5, "doc": "first knob"},
+                                "y": {"low": 0.0, "high": 1.0, "default": 0.5, "doc": "second knob", "unit": "1"}},
+                        metrics={"err": {"doc": "edge placement error", "unit": "nm"}, "spread": {"doc": "spread"}},
+                        evaluate=ev, train=["a1", "a2", "b1", "b2"])
+
+    def test_generic_pipeline(self):
         import shutil
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from test_lkb import fresh_kb
         from lithokb.kc import objects as O
-        from lithokb.kc.registry import add
-        from lithokb.lab import knowledge as K
+        from lithokb.kc import task as T
+        from lithokb.kc.registry import Registry
         kb = fresh_kb()
         try:
-            for n, k in (("ilt_tv", "weight"), ("m_complexity", "ratio"), ("m_mrc", "count")):
-                add(kb, "symbols", n, {"kind": k, "label": n})
-            probe = {"layouts": ["a", "b", "c"], "du": 0.12, "effects": {
-                "tv": {"complexity": {"grad": -12.0, "agree": 1.0, "per_layout": [-10, -12, -14]},
-                       "mrc": {"grad": -2000.0, "agree": 0.67, "per_layout": [-1, -3000, -3000]},
-                       "epe_mean": {"grad": 1.0, "agree": 0.33, "per_layout": [3, -1, -1]}}}}
-            objs = K.probe_objects(probe, {"source_step": 0.2})
-            self.assertEqual(len(objs), 2)                       # the unreliable EPE effect is not turned into knowledge
+            spec = self.toy()
+            reg = Registry.load(kb)
+            self.assertEqual(T.candidates(reg, "err edge placement error")[0], "EPE")
+            b = T.ground(kb, spec)                                    # offline: exact names only
+            self.assertEqual(b["grounding"]["err"], None)
+            added = T.extend(kb, spec, b)                            # ungrounded items become task-local symbols
+            self.assertIn("toy_err", added)
+            self.assertEqual(Registry.load(kb).symbols["toy_err"]["kind"], "length")   # kind from the declared unit
+            # signed paths: x -> A (+), A -> toy_err (-)  => x lowers err; conflicting paths give no sign
+            g = {"x": ["same", "toy_x"], "y": ["same", "toy_y"], "err": ["same", "toy_err"], "spread": None}
+            edges = {("toy_x", "A"): [(1, "f1")], ("A", "toy_err"): [(-1, "f2")],
+                     ("toy_y", "toy_err"): [(1, "f3")], ("toy_y", "B"): [(1, "f4")], ("B", "toy_err"): [(-1, "f5")]}
+            te = {(t["param"], t["metric"]): t for t in T.text_effects(kb, spec, g, edges=edges)}
+            self.assertEqual(te[("x", "err")]["sign"], -1)
+            self.assertEqual(te[("x", "err")]["paths"][0], ["f1", "f2"])
+            self.assertIsNone(te[("y", "err")]["sign"])
+            self.assertTrue(te[("y", "err")]["conflict"])
+            # objective derivative is computed from the program's objective, not copied
+            dS = T.objective_grad(spec, {"err": 5.0, "spread": 1.0})
+            self.assertAlmostEqual(dS["err"], 1.0, places=6)
+            self.assertAlmostEqual(dS["spread"], 0.5, places=6)
+            # measurement: x has opposite effects on the two kinds -> averaged, it is not reliable knowledge
+            ev = T.Evaluator(spec)
+            pr = T.probe(ev, spec)
+            self.assertLess(pr["effects"]["x"]["err"]["agree"], 0.67)
+            self.assertGreater(pr["effects"]["y"]["err"]["grad"], 0)
+            objs = T.measured_objects(spec, b["grounding"], pr, {"simulator": "toy"})
+            self.assertTrue(objs)
             for o in objs:
                 r = O.admit(kb, o, "lab", source="measured")
                 self.assertTrue(r["ok"], r["errors"])
-                self.assertEqual(r["object"]["evidence"][0]["check"], "measured")
-            bad = dict(objs[0], evidence=[{"kind": "simulation", "probe": {"grad": 1.0}}])
-            self.assertFalse(O.validate(bad, __import__("lithokb.kc.registry", fromlist=["Registry"]).Registry.load(kb), kb)["ok"])
-            text = [{"kind": "effect", "predicate": "decreases", "args": ["reg_weight", "m_complexity"]},
-                    {"kind": "effect", "predicate": "increases", "args": ["m_complexity", "m_mrc"]}]
-            c = K.compare(text, O.load_all(kb))
-            self.assertIn("decreases(ilt_tv, m_complexity)", c["agree"])
-            self.assertTrue(any("chain via m_complexity" in x for x in c["agree"]))
-            self.assertEqual(c["contradict"], [])
+            back = T.measured_from_store(O.load_all(kb), spec)
+            self.assertIn("err", back["y"])
+            # text effects never read measured objects back
+            self.assertFalse(any(o.get("source") == "measured" for o in T.usable_objects(kb)))
+            # conditioning on the instance: an instance like the "a" kind gets the "a" sign for x
+            r0 = ev.many([("a9", spec.default())])[0]
+            eff, w = T.conditioned_effects(spec, pr, r0)
+            self.assertLess(eff["x"]["err"]["grad"], 0)
+            self.assertGreater(w["a1"], w["b1"])
+            res = T.s_guided_conditioned(T.Evaluator(spec), spec, "a9", 5, pr)
+            self.assertLess(res["best"], r0["score"])
+            # global knowledge cannot use x at all (its sign is not reliable on average)
+            kt = T.knowledge_table(spec, pr["baseline"], {p: {m: v for m, v in ms.items() if m != "score"}
+                                                          for p, ms in pr["effects"].items()}, [])
+            self.assertIsNone(kt["table"]["x"]["dS"])
         finally:
             shutil.rmtree(kb.root)
+
+    def test_lab_tasks_declare_no_knowledge(self):
+        from lithokb.lab import tasks
+        import inspect
+        src = inspect.getsource(tasks)
+        for sym in ("reg_weight", "learning_rate", "EPE\"", "NA\"", "momentum_term"):
+            self.assertNotIn(sym, src)                               # task code never names knowledge-base symbols
+        for f in tasks.TASKS.values():
+            spec = f()
+            self.assertTrue(all(s.get("doc") for s in {**spec.params, **spec.metrics}.values()))

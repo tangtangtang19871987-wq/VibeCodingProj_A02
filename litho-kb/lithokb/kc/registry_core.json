@@ -114,7 +114,7 @@
   "trade_off": {"args": ["quantity", "quantity", "quantity"], "derived_only": true, "label": "trade_off(X, Y, P): raising P improves X and worsens Y"},
   "improves": {"args": ["quantity", "quantity"], "derived_only": true, "label": "raising the first improves the second (by its objective)"},
   "worsens": {"args": ["quantity", "quantity"], "derived_only": true, "label": "raising the first worsens the second (by its objective)"},
-  "mitigates": {"args": ["any", "any"]},
+  "mitigates": {"args": ["any", "any"], "sign": -1, "label": "lowers (an unwanted quantity)"},
   "conflicts_with": {"args": ["any", "any"], "symmetric": true}
  },
  "scope_keys": {

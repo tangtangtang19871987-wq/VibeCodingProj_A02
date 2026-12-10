@@ -1,5 +1,14 @@
 # Does computable knowledge improve ILT recipe optimisation? (2026-12)
 
+> **Correction (2026-12-10) — read this first.** The bridge between the ILT code and the knowledge base in this
+> experiment was hand-written: six mapping tables (recipe parameter -> symbol, metric -> symbol, corpus synonyms,
+> extra vocabulary symbols such as `m_complexity` and `m_mrc`) and a copy of the score weights. The corpus facts
+> behind "guided_text" could only be extracted because those symbols had been added by hand first. Run through the
+> automatic binding (`kc.task`, `docs/task-binding.md`), the same corpus yields **no** signed path from any recipe
+> parameter to any metric, so the "one corpus fact is enough" result does not stand as evidence for the corpus. The
+> measured-knowledge result is reproduced by the generic pipeline; see `docs/task-binding.md`. The hand-written
+> modules and the scripts below have been removed; the results files are kept as a record.
+
 The question: can the knowledge system guide an engineering task — tuning the recipe of a pixel-based ILT optimiser —
 and produce a measurable improvement that is attributable to its knowledge?
 
@@ -95,4 +104,4 @@ Reading:
 - Sample size: 12 test layouts and one simulator; the LLM experiment is small.
 - Remaining work: probes at more than one operating point (effects are local); more layouts; a production simulator behind the same interface.
 
-Reproduce: `experiments/ilt_recipe/run_probe.py`, `run_bench.py 6 [TEST2]` and `run_agent.py`. The corpus knowledge comes from a knowledge base formalised from the course documents, which is not in the repository. Results: `experiments/ilt_recipe/results_*.json`.
+Reproduce (superseded): the scripts were removed with the hand-written binding (see git history); the generic replacement is `experiments/task_binding/run.py`. The corpus knowledge comes from a knowledge base formalised from the course documents, which is not in the repository. Results: `experiments/ilt_recipe/results_*.json`.

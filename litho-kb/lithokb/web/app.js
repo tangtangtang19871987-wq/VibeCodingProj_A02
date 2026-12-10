@@ -1530,7 +1530,6 @@ KC_VIEWS.quality = async (T) => {
 const bar = (v, max = 1, color = 'var(--accent)') => `<span style="display:inline-flex;align-items:center;gap:6px"><span style="display:inline-block;width:80px;height:8px;background:var(--line);border-radius:4px;overflow:hidden"><span style="display:block;height:100%;width:${Math.max(0, Math.min(100, 100 * v / max))}%;background:${color}"></span></span>${(v * (max === 1 ? 100 : 1)).toFixed(max === 1 ? 0 : 2)}${max === 1 ? '%' : ''}</span>`;
 
 // ---------------------------------------------------------------- lithography lab
-const LAB = { n: 128 };
 const unbits = (b64, n) => { const raw = atob(b64), out = new Uint8Array(n * n); for (let i = 0; i < n * n; i++) out[i] = (raw.charCodeAt(i >> 3) >> (7 - (i & 7))) & 1; return out; };
 const unbytes = b64 => { const raw = atob(b64), out = new Uint8Array(raw.length); for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i); return out; };
 function heat(t) { // perceptual dark-blue → teal → yellow ramp
@@ -1562,121 +1561,128 @@ function spark(trace, w = 260, h = 60) {
   return `<svg width="${w}" height="${h}"><path d="${trace.map((v, i) => `${i ? 'L' : 'M'}${sx(i)},${sy(v)}`).join('')}" fill="none" stroke="var(--muted)" stroke-width="1" stroke-dasharray="3 2"/><path d="${bestPath}" fill="none" stroke="var(--accent)" stroke-width="2"/>${trace.map((v, i) => `<circle cx="${sx(i)}" cy="${sy(v)}" r="2.5" fill="var(--accent)"><title>${i ? 'trial ' + i : 'default'}: ${v.toFixed(2)}</title></circle>`).join('')}</svg>`;
 }
 
-routes['lab'] = async () => {
-  const d = await get('lab');
-  const rev = can('reviewer');
-  const R = d.recipe, kn = d.knowledge || {};
-  const params = Object.keys(R);
-  const cur = Object.fromEntries(params.map(p => [p, R[p].default]));
+routes['lab'] = async (parts = [], q = {}) => {
+  const d = await get('lab' + (q.task ? '?task=' + encodeURIComponent(q.task) : ''));
+  const rev = can('reviewer'), adm = can('admin');
+  const task = d.task, P = d.params, kn = d.knowledge || {};
+  const params = Object.keys(P), metrics = Object.keys(d.metrics);
+  const cur = Object.fromEntries(params.map(p => [p, P[p].default]));
+  const isLog = p => P[p].log != null ? P[p].log : (P[p].low > 0 && P[p].high / P[p].low >= 20);
+  const setName = { train: 'train', test: 'test', fresh: 'fresh held-out', other: '' };
+  const defLayout = d.layouts.find(l => l.name === 'comb') ? 'comb' : d.layouts[0].name;
   set(`<div class="panel"><h1>Lithography lab</h1>
-    <p class="muted small">A small but real computational-lithography loop: partially coherent Abbe imaging (λ ${d.optics.wavelength} nm, NA ${d.optics.na}, annular illumination), a threshold resist, and pixel-based inverse lithography (ILT) with adjoint gradients. An ILT <b>recipe</b> (loss weights, regularisation, schedule) decides how good the mask gets. The knowledge system tells the tuner which way each recipe knob moves the score — from the corpus and from simulation probes — so it finds a good recipe in a handful of runs.</p></div>
+    <p class="muted small">Programs from computational lithography, bound to the knowledge base <b>without hand-written mappings</b>: each program states only its parameters, metrics and objective (with a one-line description each); the system grounds them in the vocabulary, reads what the documents say, measures what the program does, and derives the guidance for tuning — the same code for every task.</p>
+    <div class="tabs">${d.tasks.map(t => `<a href="#/lab?task=${encodeURIComponent(t.name)}" class="${t.name === task ? 'on' : ''}" title="${esc(t.description)}">${esc(t.name)}</a>`).join('')}</div>
+    <p class="small">${esc(d.description)}</p></div>
   <div class="cols3">
-    <div class="panel"><h2>Run ILT</h2>
-      <div class="row"><label>Layout <select id="lay">${d.layouts.map(l => `<option value="${esc(l.name)}" ${l.name === 'comb' ? 'selected' : ''}>${esc(l.name)} (${l.set})</option>`).join('')}</select></label>
-        <button class="primary" id="lrun">Run</button><button id="lreset">Default recipe</button><span id="lmsg" class="small muted"></span></div>
+    <div class="panel"><h2>Run</h2>
+      <div class="row"><label>Layout <select id="lay">${d.layouts.map(l => `<option value="${esc(l.name)}" ${l.name === defLayout ? 'selected' : ''}>${esc(l.name)}${l.set ? ' (' + setName[l.set] + ')' : ''}</option>`).join('')}</select></label>
+        <button class="primary" id="lrun">Run</button><button id="lreset">Defaults</button><span id="lmsg" class="small muted"></span></div>
       <div class="row" style="gap:16px;align-items:flex-start">
-        ${[['cvt', 'Target'], ['cvm', 'Optimised mask'], ['cvi', 'Aerial image + printed contour']].map(([id, t]) => `<figure style="margin:0"><canvas id="${id}" width="256" height="256" style="border:1px solid var(--line);border-radius:6px;background:var(--code)"></canvas><figcaption class="small muted">${t}</figcaption></figure>`).join('')}
-      </div>
-      <div id="lmet"></div>
-    </div>
-    <div class="panel"><h2>Recipe</h2><div id="lrec"></div></div>
+        ${[['cvt', 'Target'], ['cvm', 'Mask'], ['cvi', 'Aerial image + printed contour']].map(([id, t]) => `<figure style="margin:0"><canvas id="${id}" width="256" height="256" style="border:1px solid var(--line);border-radius:6px;background:var(--code);max-width:100%"></canvas><figcaption class="small muted">${t}</figcaption></figure>`).join('')}
+      </div><div id="lmet"></div></div>
+    <div class="panel"><h2>Parameters</h2><div id="lrec"></div></div>
   </div>
   <div class="cols3">
     <div class="panel"><h2>Knowledge-guided tuning</h2>
-      <p class="small muted">The tuner reads the knowledge table below (direction and size of each knob's effect on the score, obtained by the chain rule from metric-level effects) and spends a small simulation budget along it, instead of searching blind.</p>
-      <div class="row"><label>Budget <input id="lbud" type="number" min="2" max="12" value="6" style="width:60px"> simulations</label><button class="primary" id="lsug">Tune for this layout</button><span id="smsg" class="small muted"></span></div>
-      <div id="lsout"></div>
-    </div>
-    <div class="panel"><h2>Recipe knowledge</h2><div id="lkn"></div>
-      ${rev ? '<div class="row"><button id="lprobe">Acquire knowledge by simulation</button><span id="pmsg" class="small muted"></span></div><p class="small muted">Runs paired simulations on the training layouts, measures each knob\'s effect on each metric, and stores the effects as measured knowledge objects (with the probe as evidence), then compares them with what the documents say.</p><div id="lpout"></div>' : ''}
-    </div>
+      <p class="small muted">The tuner evaluates the defaults on the chosen layout, weights the measured training layouts by how similar their results were, derives the expected effect of every parameter on the objective for <i>this</i> layout, and spends the rest of the budget along it.</p>
+      <div class="row"><label>Budget <input id="lbud" type="number" min="2" max="12" value="6" style="width:60px"> evaluations</label><button class="primary" id="lsug">Tune for this layout</button><span id="smsg" class="small muted"></span></div>
+      <div id="lsout"></div></div>
+    <div class="panel"><h2>What the system derived</h2><div id="lkn"></div>
+      <div class="row">${adm ? '<button id="lbind">Ground in the vocabulary</button><label class="small"><input type="checkbox" id="lread"> and read the relevant documents</label>' : ''}${rev ? '<button id="lprobe">Acquire knowledge by measurement</button>' : ''}<span id="pmsg" class="small muted"></span></div>
+      <div id="lpout"></div></div>
   </div>
-  <div class="panel"><h2>Evidence: does the knowledge help?</h2><div id="lres"></div></div>`);
+  <div class="panel"><h2>Evidence on unseen layouts</h2><div id="lres"></div></div>`);
 
   const recipeUI = () => {
-    $('#lrec').innerHTML = `<table>${params.map(p => { const r = R[p], log = r.low > 0 && r.high / r.low > 20;
-      const toS = v => log ? Math.log10(v) : v, lo = toS(r.low), hi = toS(r.high);
-      const dS = (kn.dS || {})[p];
-      return `<tr><td class="mono small" style="white-space:nowrap">${esc(p)}</td><td style="width:100%"><input type="range" data-p="${esc(p)}" data-log="${log ? 1 : ''}" min="${lo}" max="${hi}" step="${(hi - lo) / 100}" value="${toS(cur[p])}" style="width:100%"></td>
-        <td class="mono small" id="rv-${esc(p)}" style="min-width:64px;text-align:right">${fmt(cur[p], 3)}</td>
-        <td class="small" title="knowledge: expected change of the score per unit step of this knob (negative = raising it helps)">${dS == null ? '' : `<span style="color:${dS < 0 ? 'var(--ok)' : 'var(--bad)'}">${dS < 0 ? '▲ helps' : '▼ hurts'}</span>`}</td></tr>`; }).join('')}</table>
-      <p class="small muted">▲/▼: what the knowledge says raising the knob does to the score.</p>`;
+    const tb = kn.table || {};
+    $('#lrec').innerHTML = `<table>${params.map(p => { const r = P[p], log = isLog(p), toS = v => log ? Math.log10(v) : v, lo = toS(r.low), hi = toS(r.high), dS = (tb[p] || {}).dS;
+      return `<tr title="${esc(r.doc || '')}"><td class="mono small" style="white-space:nowrap">${esc(p)}</td><td style="width:100%"><input type="range" data-p="${esc(p)}" data-log="${log ? 1 : ''}" min="${lo}" max="${hi}" step="${(hi - lo) / 100}" value="${toS(cur[p])}" style="width:100%"></td>
+        <td class="mono small" id="rv-${esc(p)}" style="min-width:60px;text-align:right">${fmt(cur[p], 3)}</td>
+        <td class="small" style="white-space:nowrap">${dS == null ? '<span class="muted">?</span>' : `<span style="color:${dS < 0 ? 'var(--ok)' : 'var(--bad)'}">${dS < 0 ? '▲ helps' : '▼ hurts'}</span>`}</td></tr>`; }).join('')}</table>
+      <p class="small muted">▲/▼: averaged over the training layouts, what raising the parameter does to the objective; ? = no reliable knowledge. Hover a row for the parameter's description.</p>`;
     $('#lrec').querySelectorAll('input[type=range]').forEach(el => el.oninput = () => {
       const v = el.dataset.log ? Math.pow(10, +el.value) : +el.value; cur[el.dataset.p] = v; $('#rv-' + el.dataset.p).textContent = fmt(v, 3); });
   };
   recipeUI();
-  $('#lreset').onclick = () => { params.forEach(p => cur[p] = R[p].default); recipeUI(); };
+  $('#lreset').onclick = () => { params.forEach(p => cur[p] = P[p].default); recipeUI(); };
 
   const showRun = r => {
     const n = r.n, t = unbits(r.target, n), m = unbits(r.mask, n), I = unbytes(r.intensity), thr = Math.round(255 * r.threshold / r.intensity_max);
     drawField($('#cvt'), n, i => t[i] ? [47, 93, 138] : [242, 243, 245]);
     drawField($('#cvm'), n, i => m[i] ? [30, 35, 41] : [242, 243, 245], (ctx, S) => outline(ctx, S, n, i => t[i], '#e0662f', 1));
     drawField($('#cvi'), n, i => heat(I[i] / 255), (ctx, S) => { outline(ctx, S, n, i => I[i] >= thr, '#ffffff', 2); outline(ctx, S, n, i => t[i], '#2fd0e0', 1); });
-    const M = r.metrics, B = r.no_opc;
-    const rows = [['score (lower is better)', 'score'], ['EPE mean, nm', 'epe_mean'], ['EPE p95, nm', 'epe_p95'], ['PV band, nm', 'pvb'], ['MRC violations', 'mrc'], ['mask complexity', 'complexity']];
-    $('#lmet').innerHTML = `<table><tr><th>metric</th><th>no OPC</th><th>this recipe</th><th></th></tr>${rows.map(([l, k]) => { const a = B[k], b = M[k], better = b < a;
-      return `<tr><td>${l}</td><td class="mono">${fmt(a)}</td><td class="mono"><b>${fmt(b)}</b></td><td class="small" style="color:${better ? 'var(--ok)' : (b > a ? 'var(--bad)' : 'var(--muted)')}">${a ? (better ? '−' : '+') + Math.abs(100 * (b - a) / a).toFixed(0) + '%' : ''}</td></tr>`; }).join('')}</table>
-      <p class="small muted">White: printed contour at the resist threshold · cyan: target · orange on the mask: target edge. ${r.loss.length} ILT iterations in ${fmt(r.seconds, 1)} s.</p><div>${spark(r.loss, 300, 50)}<span class="small muted"> ILT loss</span></div>`;
+    const M = r.metrics, B = r.reference.metrics;
+    $('#lmet').innerHTML = `<table><tr><th>metric</th><th>${esc(r.reference.label)}</th><th>this run</th><th></th></tr>${['score'].concat(metrics).map(k => { const a = B[k], b = M[k];
+      return `<tr title="${esc((d.metrics[k] || {}).doc || 'the objective (lower is better)')}"><td>${k === 'score' ? '<b>objective</b>' : esc(k)}</td><td class="mono">${fmt(a)}</td><td class="mono"><b>${fmt(b)}</b></td><td class="small" style="color:${b < a ? 'var(--ok)' : (b > a ? 'var(--bad)' : 'var(--muted)')}">${a ? (b < a ? '−' : '+') + Math.abs(100 * (b - a) / a).toFixed(0) + '%' : ''}</td></tr>`; }).join('')}</table>
+      <p class="small muted">White: printed contour at the resist threshold · cyan: target · orange on the mask: target edge.</p>${r.loss && r.loss.length ? `<div>${spark(r.loss, 300, 50)}<span class="small muted"> optimisation loss</span></div>` : ''}`;
   };
   const run = async () => {
     $('#lrun').disabled = true;
-    try { const j = await api('POST', 'lab/run', { layout: $('#lay').value, recipe: cur }); showRun(await pollJob(j, m => $('#lmsg').textContent = 'simulating… ' + m)); $('#lmsg').textContent = ''; }
+    try { const j = await api('POST', 'lab/run', { task, layout: $('#lay').value, params: cur }); showRun(await pollJob(j, m => $('#lmsg').textContent = 'simulating… ' + m)); $('#lmsg').textContent = ''; }
     catch (e) { $('#lmsg').textContent = e.message; } finally { $('#lrun').disabled = false; }
   };
   $('#lrun').onclick = run;
 
   $('#lsug').onclick = async () => {
     $('#lsug').disabled = true;
-    try { const j = await api('POST', 'lab/suggest', { layout: $('#lay').value, budget: +$('#lbud').value });
+    try { const j = await api('POST', 'lab/suggest', { task, layout: $('#lay').value, budget: +$('#lbud').value });
       const r = await pollJob(j, m => $('#smsg').textContent = m); $('#smsg').textContent = '';
-      const gain = (r.default_score - r.guided_score) / r.default_score;
-      $('#lsout').innerHTML = `<p>Default recipe <b class="mono">${fmt(r.default_score)}</b> → knowledge-guided <b class="mono" style="color:var(--ok)">${fmt(r.guided_score)}</b> <span class="badge b-published">${(100 * gain).toFixed(0)}% better</span> in ${r.budget} simulations.</p>
-        <div>${spark(r.trace)}<span class="small muted"> score per trial (line: best so far)</span></div>
-        <table><tr><th>knob</th><th>default</th><th>tuned</th></tr>${params.map(p => `<tr><td class="mono small">${esc(p)}</td><td class="mono small">${fmt(R[p].default, 3)}</td><td class="mono small">${fmt(r.recipe[p], 3)}</td></tr>`).join('')}</table>
-        <div class="row"><button id="luse">Load the tuned recipe and run it</button></div>`;
-      $('#luse').onclick = () => { params.forEach(p => { if (r.recipe[p] != null) cur[p] = r.recipe[p]; }); recipeUI(); run(); };
+      const gain = (r.default_score - r.guided_score) / r.default_score, nb = Object.entries(r.neighbours || {}).sort((a, b) => b[1] - a[1]);
+      $('#lsout').innerHTML = `<p>Defaults <b class="mono">${fmt(r.default_score)}</b> → guided <b class="mono" style="color:var(--ok)">${fmt(r.guided_score)}</b> <span class="badge b-published">${(100 * gain).toFixed(0)}% better</span> in ${r.evaluations} evaluations.</p>
+        <div>${spark(r.trace)}<span class="small muted"> objective per evaluation (line: best so far)</span></div>
+        <p class="small">Knowledge used for this layout comes mostly from: ${nb.slice(0, 3).map(([k, w]) => `<span class="mono">${esc(k)}</span> (${Math.round(100 * w)}%)`).join(', ')}</p>
+        <table><tr><th>parameter</th><th>default</th><th>tuned</th><th>expected effect here</th></tr>${params.map(p => { const v = ((r.table || {})[p] || {}).dS; return `<tr><td class="mono small">${esc(p)}</td><td class="mono small">${fmt(P[p].default, 3)}</td><td class="mono small">${fmt(r.params[p], 3)}</td><td class="small">${v == null ? '<span class="muted">unknown</span>' : `<span style="color:${v < 0 ? 'var(--ok)' : 'var(--bad)'}">${v < 0 ? 'raise' : 'lower'}</span> <span class="muted mono">${fmt(v, 2)}</span>`}</td></tr>`; }).join('')}</table>
+        <div class="row"><button id="luse">Load the tuned parameters and run</button></div>`;
+      $('#luse').onclick = () => { params.forEach(p => { if (r.params[p] != null) cur[p] = r.params[p]; }); recipeUI(); run(); };
     } catch (e) { $('#smsg').textContent = e.message; } finally { $('#lsug').disabled = false; }
   };
 
   const knUI = () => {
-    const dS = kn.dS || {}, mx = Math.max(1e-9, ...Object.values(dS).map(Math.abs));
-    $('#lkn').innerHTML = `<p class="small muted">Expected change of the score per unit step of each knob (in normalised knob space). Green: raising it lowers the score (helps).</p>
-      <table>${params.map(p => { const v = dS[p] || 0, w = 45 * Math.abs(v) / mx;
-        return `<tr><td class="mono small">${esc(p)}</td><td style="width:200px"><svg width="200" height="14"><line x1="100" y1="0" x2="100" y2="14" stroke="var(--line)"/><rect x="${v < 0 ? 100 - 2 * w : 100}" y="2" width="${2 * w}" height="10" rx="2" fill="${v < 0 ? 'var(--ok)' : 'var(--bad)'}"/></svg></td><td class="mono small">${fmt(v, 3)}</td><td class="small muted" style="white-space:nowrap">${esc([].concat((kn.sources || {})[p] || []).join(', ') || 'no knowledge')}</td></tr>`; }).join('')}</table>
-      <details><summary class="small">From the documents (${(kn.text || []).length} effects)</summary><ul class="small">${(kn.text || []).map(t => `<li><span class="mono">${esc(t.param)}</span> ${t.sign > 0 ? 'raises' : 'lowers'} <span class="mono">${esc(t.metric)}</span> <span class="muted">— from ${(t.from || []).map(x => `<a href="#/compute/graph?node=${encodeURIComponent(x)}" class="mono">${esc(x)}</a>`).join(', ')}</span></li>`).join('') || '<li class="muted">none</li>'}</ul></details>
-      <details><summary class="small">From simulation (${(kn.measured || []).length} measured effects)</summary><table class="small"><tr><th>knob</th><th>metric</th><th>elasticity</th><th>agreement across layouts</th></tr>${(kn.measured || []).map(m => `<tr><td class="mono">${esc(m.param)}</td><td class="mono">${esc(m.metric)}</td><td class="mono">${fmt(m.grad, 3)}</td><td>${bar(m.agree)}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">none yet</td></tr>'}</table></details>`;
+    const b = kn.binding, tb = kn.table || {}, mx = Math.max(1e-9, ...Object.values(tb).map(v => Math.abs(v.dS || 0)));
+    const g = (b && b.grounding) || {}, ag = (b && b.agreement) || {};
+    const gcell = x => { const v = g[x]; const a = ag[x] || ''; if (!v) return `<span class="muted">none</span> <span class="small muted">${esc(a)}</span>`;
+      return `<span class="small">${esc(v[0])}</span> <a class="mono" href="#/compute/graph?node=${encodeURIComponent(v[1])}">${esc(v[1])}</a> <span class="small muted">${esc(a)}</span>`; };
+    const au = kn.audit || {};
+    $('#lkn').innerHTML = `<h3>1. Grounding in the vocabulary</h3>
+      ${b ? `<p class="small muted">Derived from the descriptions of the parameters and metrics: candidates by overlap with the vocabulary, then two independent model readings; kept only when they agree and the dimensions match. Items with no match got a task-local symbol${b.local && b.local.length ? ` (${b.local.length})` : ''}.${b.read ? ` Documents read with the extended vocabulary: ${b.read.documents.map(esc).join(', ')}.` : ''}</p>
+        <table class="small"><tr><th>item</th><th>grounded as</th></tr>${params.concat(metrics).map(x => `<tr><td class="mono">${esc(x)}</td><td>${gcell(x)}</td></tr>`).join('')}</table>` : '<p class="small muted">Not grounded yet.</p>'}
+      <h3>2. From the documents</h3>
+      ${(kn.text || []).length ? `<ul class="small">${kn.text.map(t => `<li><span class="mono">${esc(t.param)}</span> ${t.sign == null ? 'conflicting paths for' : t.sign > 0 ? 'raises' : 'lowers'} <span class="mono">${esc(t.metric)}</span> <span class="muted">via ${t.paths.map(pth => pth.map(esc).join(' → ')).join(' | ')}</span></li>`).join('')}</ul>` : '<p class="small muted">The documents contain no signed path from these parameters to these metrics (searched: stated effects, effects derived from formulas, and their closure).</p>'}
+      <h3>3. From measurement</h3>
+      ${kn.probe ? `<p class="small muted">${kn.probe.evaluations} evaluations on ${(kn.probe.instances || []).length} training layouts; effects with consistent sign across layouts become knowledge objects (simulation evidence, same gate as text).</p>` : '<p class="small muted">Not measured yet.</p>'}
+      <details><summary class="small">${(kn.measured || []).length} measured effects</summary><table class="small"><tr><th>parameter</th><th>metric</th><th>dm/du</th><th>sign agreement</th></tr>${(kn.measured || []).map(m => `<tr><td class="mono">${esc(m.param)}</td><td class="mono">${esc(m.metric)}</td><td class="mono">${fmt(m.grad, 3)}</td><td>${bar(m.agree)}</td></tr>`).join('')}</table></details>
+      ${(au.contradict || []).length ? `<div class="banner warn small"><b>Documents contradicted by measurement</b> — check the grounding or the source: ${au.contradict.map(t => esc(t.param + ' → ' + t.metric)).join('; ')}</div>` : ''}${(au.agree || []).length ? `<p class="small">Confirmed by measurement: ${au.agree.map(t => esc(t.param + ' → ' + t.metric)).join('; ')}</p>` : ''}
+      <h3>4. Effect on the objective (averaged)</h3><p class="small muted">dS/du = Σ dS/dm · dm/du; dS/dm is the derivative of the program's own objective, computed, not copied.</p>
+      <table>${params.map(p => { const v = (tb[p] || {}).dS, w = 45 * Math.abs(v || 0) / mx;
+        return `<tr><td class="mono small">${esc(p)}</td><td style="width:200px"><svg width="200" height="14"><line x1="100" y1="0" x2="100" y2="14" stroke="var(--line)"/>${v == null ? '' : `<rect x="${v < 0 ? 100 - 2 * w : 100}" y="2" width="${2 * w}" height="10" rx="2" fill="${v < 0 ? 'var(--ok)' : 'var(--bad)'}"/>`}</svg></td><td class="mono small">${v == null ? '—' : fmt(v, 2)}</td><td class="small muted" style="white-space:nowrap">${esc(((tb[p] || {}).sources || []).join(', ') || 'no knowledge')}</td></tr>`; }).join('')}</table>`;
   };
   knUI();
+  const reload = async () => { const d2 = await get('lab?task=' + encodeURIComponent(task)); Object.assign(kn, d2.knowledge); knUI(); recipeUI(); };
+  if (adm) $('#lbind').onclick = async () => {
+    try { const j = await api('POST', 'lab/bind', { task, read: $('#lread').checked }); await pollJob(j, m => $('#pmsg').textContent = m); $('#pmsg').textContent = 'grounded'; await reload(); }
+    catch (e) { $('#pmsg').textContent = e.message; } };
   if (rev) $('#lprobe').onclick = async () => {
     $('#lprobe').disabled = true;
-    try { const j = await api('POST', 'lab/probe', {}); const r = await pollJob(j, m => $('#pmsg').textContent = 'probing… ' + m); $('#pmsg').textContent = '';
-      const c = r.compare || {};
-      $('#lpout').innerHTML = `<p class="small">${r.simulations} simulations → ${r.objects.length} measured objects (proposed for review)${r.binding_added && r.binding_added.length ? `, ${r.binding_added.length} recipe symbols added to the vocabulary` : ''}.</p>
-        <p class="small"><b>Documents vs simulation</b>: agree ${(c.agree || []).length} · contradict ${(c.contradict || []).length} · untested ${(c.untested || []).length}</p>
-        ${(c.contradict || []).length ? `<div class="banner warn small">Contradicted by simulation: ${c.contradict.map(esc).join('; ')}</div>` : ''}<p class="small"><a href="#/compute/objects">Review them in Compute → Objects</a></p>`;
-      const d2 = await get('lab'); Object.assign(kn, d2.knowledge); knUI(); recipeUI();
-    } catch (e) { $('#pmsg').textContent = e.message; } finally { $('#lprobe').disabled = false; }
-  };
+    try { const j = await api('POST', 'lab/probe', { task }); const r = await pollJob(j, m => $('#pmsg').textContent = 'measuring… ' + m); $('#pmsg').textContent = '';
+      $('#lpout').innerHTML = `<p class="small">${r.evaluations} evaluations → ${r.objects.length} measured knowledge objects (proposed for review). Documents vs measurement: ${(r.audit.agree || []).length} agree, ${(r.audit.contradict || []).length} contradict, ${(r.audit.untested || []).length} untested. <a href="#/compute/objects">Review</a></p>`;
+      await reload();
+    } catch (e) { $('#pmsg').textContent = e.message; } finally { $('#lprobe').disabled = false; } };
 
-  // experiment results shipped with the repository
-  const res = d.results || {}, out = [];
-  const NAMES = { default: 'default recipe', coordinate: 'coordinate search (blind)', random: 'random search (blind)', transfer: 'best recipe from training layouts', guided_text: 'guided: documents only', guided_sim: 'guided: simulation only', guided_both: 'guided: documents + simulation', guided_both_from_transfer: 'guided, started from transfer' };
-  for (const key of ['results_bench_test1', 'results_bench_test2']) {
-    const r = res[key]; if (!r || !r.summary) continue;
-    const S = r.summary, ks = Object.keys(S), mx = Math.max(...ks.map(k => S[k].mean_score));
-    const lays = Object.keys(r.rows || {});
-    out.push(`<h3>${key === 'results_bench_test1' ? 'Unseen layouts, set 1' : 'Unseen layouts, set 2'} — ${lays.length} layouts, budget ${r.budget} simulations per layout</h3>
-      <table><tr><th>strategy</th><th>mean score (lower is better)</th><th>vs default</th><th>wins vs coordinate</th><th>wins vs random</th></tr>${ks.map(k => `<tr><td>${esc(NAMES[k] || k)}</td><td><svg width="220" height="14"><rect x="0" y="2" width="${200 * S[k].mean_score / mx}" height="10" rx="2" fill="${k.startsWith('guided') ? 'var(--ok)' : 'var(--muted)'}"/></svg> <span class="mono small">${fmt(S[k].mean_score)}</span></td><td class="mono small">${k === 'default' ? '' : '−' + (100 * S[k].vs_default).toFixed(0) + '%'}</td><td class="small">${S[k].wins_vs_coordinate}/${lays.length}</td><td class="small">${S[k].wins_vs_random}/${lays.length}</td></tr>`).join('')}</table>
+  // recorded experiments (experiments/task_binding)
+  const NAMES = { default: 'defaults', random: 'random search (blind)', coordinate: 'coordinate search (blind)', guided: 'guided: averaged knowledge', guided_conditioned: 'guided: knowledge conditioned on the layout', guided_text: 'guided: documents only' };
+  const out = [];
+  for (const [key, r] of Object.entries(d.results || {})) {
+    if (r.task !== task || !r.summary) continue;
+    const S = r.summary, ks = Object.keys(S), mx = Math.max(...ks.map(k => S[k].mean)), lays = Object.keys(r.rows || {});
+    out.push(`<h3>${r.set === 'fresh' ? 'Fresh held-out layouts (generated, never used in design)' : 'Hand-made test layouts'} — ${lays.length} layouts, ${r.budget} evaluations each</h3>
+      <table><tr><th>strategy</th><th>mean objective (lower is better)</th><th>vs defaults</th><th>wins vs random</th><th>wins vs coordinate</th></tr>${ks.map(k => `<tr><td>${esc(NAMES[k] || k)}</td><td><svg width="220" height="14"><rect x="0" y="2" width="${200 * S[k].mean / mx}" height="10" rx="2" fill="${k.startsWith('guided') ? 'var(--ok)' : 'var(--muted)'}"/></svg> <span class="mono small">${fmt(S[k].mean)}</span></td><td class="mono small">${k === 'default' ? '' : '−' + (100 * S[k].vs_default).toFixed(0) + '%'}</td>
+        <td class="small">${S[k].wins_vs_random != null ? `${S[k].wins_vs_random}/${lays.length} <span class="muted">p=${fmt(S[k].p_vs_random, 3)}</span>` : ''}</td><td class="small">${S[k].wins_vs_coordinate != null ? `${S[k].wins_vs_coordinate}/${lays.length} <span class="muted">p=${fmt(S[k].p_vs_coordinate, 3)}</span>` : ''}</td></tr>`).join('')}</table>
       <details><summary class="small">Per layout</summary><table class="small"><tr><th>layout</th>${ks.map(k => `<th>${esc(k)}</th>`).join('')}</tr>${lays.map(l => { const row = r.rows[l], best = Math.min(...ks.map(k => row[k]));
         return `<tr><td class="mono">${esc(l)}</td>${ks.map(k => `<td class="mono" style="${row[k] === best ? 'font-weight:700;color:var(--ok)' : ''}">${fmt(row[k])}</td>`).join('')}</tr>`; }).join('')}</table></details>`);
   }
-  const ag = res.results_agent;
-  if (ag && ag.no_kb && ag.with_kb) {
-    const lays = Object.keys(ag.no_kb), m = k => lays.reduce((a, l) => a + ag[k][l].best, 0) / lays.length;
-    out.push(`<h3>LLM agent tuning the recipe — ${lays.length} layouts</h3><p class="small">Mean best score without the knowledge pack <b class="mono">${fmt(m('no_kb'))}</b>, with it <b class="mono">${fmt(m('with_kb'))}</b>; better on ${lays.filter(l => ag.with_kb[l] && ag.with_kb[l].best < ag.no_kb[l].best).length}/${lays.length} layouts (small sample, not significant).</p>`);
-  }
-  $('#lres').innerHTML = out.join('') || '<p class="muted">No experiment results found in <span class="mono">experiments/ilt_recipe/</span>.</p>';
-  $('#lres').insertAdjacentHTML('afterbegin', '<p class="small muted">Recorded runs of <span class="mono">experiments/ilt_recipe/run_bench.py</span> on layouts never used to build the knowledge. Each strategy gets the same simulation budget; guided strategies use the knowledge table. Details and statistics: <span class="mono">docs/experiment-ilt-recipe.md</span>.</p>');
+  $('#lres').innerHTML = (out.join('') || '<p class="muted">No recorded runs for this task in <span class="mono">experiments/task_binding/</span>.</p>') +
+    '<p class="small muted">Recorded with <span class="mono">experiments/task_binding/run.py</span>: the same code for every task; equal evaluation budget per layout; p = exact Wilcoxon signed-rank test over layouts. Details: <span class="mono">docs/task-binding.md</span>.</p>';
   run();
 };
 routes['404'] = async () => set('<div class="panel"><h1>Page not found</h1></div>');

@@ -99,25 +99,31 @@ def optimise(sim: Simulator, target: np.ndarray, recipe: dict) -> dict:
     return {"mask": m, "recipe": r, "loss": hist, "seconds": time.time() - t0}
 
 
-def evaluate(sim: Simulator, target: np.ndarray, mask_cont: np.ndarray, pts=None) -> dict:
+def score(m: dict) -> float:
+    """The composite objective (lower is better): EPE at nominal, its tail, process-variation band, mask-rule
+    violations and excess mask complexity."""
+    return (m["epe_mean"] + 0.5 * m["epe_p95"] + 0.5 * m["pvb"] + 2.0 * m.get("mrc", 0.0) / 100.0
+            + 2.0 * max(0.0, m.get("complexity", 1.0) - 1.5))
+
+
+def evaluate(sim: Simulator, target: np.ndarray, mask_cont: np.ndarray, pts=None, dose: float = 1.0) -> dict:
     o = sim.optics
     mask = mask_cont > 0.5
     pts = MX.edge_points(target, o.px) if pts is None else pts
-    I0 = sim.intensity(mask.astype(float), 0.0)
+    I0 = sim.intensity(mask.astype(float), 0.0) * dose
     e0 = MX.epe(I0, pts, o.threshold, o.px)
     corner_epes = [e0]
     for z in (-EVAL_DEFOCUS, EVAL_DEFOCUS):
-        Iz = sim.intensity(mask.astype(float), z)
-        for dose in (1.0 - EVAL_DOSE, 1.0 + EVAL_DOSE):
-            corner_epes.append(MX.epe(Iz * dose, pts, o.threshold, o.px))
+        Iz = sim.intensity(mask.astype(float), z) * dose
+        for dd in (1.0 - EVAL_DOSE, 1.0 + EVAL_DOSE):
+            corner_epes.append(MX.epe(Iz * dd, pts, o.threshold, o.px))
     ce = np.array(corner_epes)
     pvb = float((ce.max(0) - ce.min(0)).mean())
     mrc = MX.mrc_violations(mask)
     cx = MX.perimeter(mask, o.px) / max(1.0, MX.perimeter(target, o.px))
     em, e95 = float(np.abs(e0).mean()), float(np.percentile(np.abs(e0), 95))
-    score = em + 0.5 * e95 + 0.5 * pvb + 2.0 * mrc / 100.0 + 2.0 * max(0.0, cx - 1.5)
-    return {"epe_mean": em, "epe_p95": e95, "pvb": pvb, "mrc": mrc, "complexity": cx, "score": score,
-            "points": len(pts)}
+    m = {"epe_mean": em, "epe_p95": e95, "pvb": pvb, "mrc": mrc, "complexity": cx}
+    return {**m, "score": score(m), "points": len(pts)}
 
 
 def run(sim: Simulator, target: np.ndarray, recipe: dict) -> dict:
@@ -131,4 +137,4 @@ def no_opc(sim: Simulator, target: np.ndarray) -> dict:
     return evaluate(sim, target, target.astype(float))
 
 
-__all__ = ["RECIPE", "DEFAULT", "optimise", "evaluate", "run", "no_opc", "clip_recipe"]
+__all__ = ["score", "RECIPE", "DEFAULT", "optimise", "evaluate", "run", "no_opc", "clip_recipe"]

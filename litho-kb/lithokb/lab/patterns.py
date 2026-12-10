@@ -117,4 +117,27 @@ TEST2 = ["lines_80_pitch256", "contacts_64_pitch256", "line_ends_gap40", "elbows
 TRAIN = ["dense_lines_128", "line_ends_gap48", "contacts_72_pitch192", "elbows", "t_junction", "jog"]
 TEST = ["semi_dense_lines_192", "isolated_line", "comb", "mixed", "staggered_contacts", "line_ends_gap64"]
 
-__all__ = ["LAYOUTS", "TRAIN", "TEST", "TEST2", "lines", "contacts", "line_ends"]
+
+
+def random_clip(seed: int, n: int = 128) -> np.ndarray:
+    """A procedurally generated Manhattan clip (3-7 bars of random width, length, position and orientation,
+    overlaps merge into L/T shapes). Used as fresh held-out instances that no method was designed on."""
+    rng = np.random.default_rng(seed)
+    t = _blank(n)
+    for _ in range(int(rng.integers(3, 8))):
+        w = int(rng.integers(6, 13))
+        L = int(rng.integers(20, 101))
+        if rng.random() < 0.5:
+            x, y = int(rng.integers(8, n - 8 - w)), int(rng.integers(8, max(9, n - 8 - L)))
+            rect(t, x, y, w, min(L, n - 8 - y))
+        else:
+            x, y = int(rng.integers(8, max(9, n - 8 - L))), int(rng.integers(8, n - 8 - w))
+            rect(t, x, y, min(L, n - 8 - x), w)
+    return t
+
+
+TEST3 = [f"random_clip_{s}" for s in range(1000, 1012)]
+for _s in range(1000, 1012):
+    LAYOUTS[f"random_clip_{_s}"] = (lambda s=_s: random_clip(s))
+
+__all__ = ["LAYOUTS", "TRAIN", "TEST", "TEST2", "TEST3", "lines", "contacts", "line_ends", "random_clip"]

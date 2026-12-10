@@ -375,88 +375,139 @@ def make_handler(app: App):
             return self._json(o)
 
         # ---- lithography lab: ILT runs, simulation knowledge, knowledge-guided recipes ---------------
-        def _lab(self, method, parts, user, reviewer):
+        def _lab(self, method, parts, user, reviewer, q=None):
+            """Lab programs bound to the knowledge base through kc.task: nothing task-specific here."""
             import base64
 
             import numpy as np
 
             from .kc import objects as KO
-            from .lab import ilt, knowledge as LK, patterns as P, recipe as RC
-            from .lab.sim import Optics, Simulator
+            from .kc import task as KT
+            from .lab import patterns as P
+            from .lab import tasks as TK
+            from .lab.sim import Optics
             A.require(user, "reader")
-            sim = RC._sim()
+            q = q or {}
 
             def enc(a, bits=False):
                 if bits:
-                    return base64.b64encode(np.packbits(a.astype(bool).ravel()).tobytes()).decode()
-                q = np.clip(a / max(1e-9, float(a.max())), 0, 1)
-                return base64.b64encode((q * 255).astype(np.uint8).tobytes()).decode()
-            if len(parts) == 1:
-                objs = KO.load_all(kb, ("approved", "proposed") if reviewer else "approved")
-                kn = LK.table_from_objects(objs)
+                    return base64.b64encode(np.packbits(np.asarray(a).astype(bool).ravel()).tobytes()).decode()
+                a = np.asarray(a, dtype=float)
+                v = np.clip(a / max(1e-9, float(a.max())), 0, 1)
+                return base64.b64encode((v * 255).astype(np.uint8).tobytes()).decode()
+
+            def spec_of(name):
+                if name not in TK.TASKS:
+                    raise HTTPError(400, f"unknown task {name!r}")
+                return TK.TASKS[name]()
+
+            def knowledge(spec):
+                b = KT.load_binding(kb, spec.name)
+                g = (b or {}).get("grounding") or {}
+                text = KT.text_effects(kb, spec, g) if g else []
+                pr = KT.load_probe(kb, spec.name)
+                stored = KT.measured_from_store(KO.load_all(kb, ("approved", "proposed")), spec)
+                measured = {p: {m: v for m, v in ms.items() if m != "score"} for p, ms in (pr or {}).get("effects", {}).items()}
+                base = (pr or {}).get("baseline") or {m: 1.0 for m in spec.metrics}
+                kt = KT.knowledge_table(spec, base, measured or stored, text)
+                return {"binding": b and {k: b.get(k) for k in ("grounding", "agreement", "candidates", "local", "read", "at",
+                                                                 "cost_usd")},
+                        "text": text, "audit": KT.audit(text, measured or stored),
+                        "measured": [{"param": p, "metric": m, "grad": v["grad"], "agree": v["agree"],
+                                      "id": (stored.get(p) or {}).get(m, {}).get("id")}
+                                     for p, ms in (measured or stored).items() for m, v in ms.items()],
+                        "probe": pr and {"instances": pr.get("instances"), "evaluations": pr.get("evaluations"), "at": pr.get("at")},
+                        "table": {p: {"dS": v["dS"], "sources": v["sources"]} for p, v in kt["table"].items()},
+                        "dSdm": kt["dSdm"]}
+
+            sub = parts[1] if len(parts) > 1 else ""
+            if not sub:
+                name = q.get("task") or next(iter(TK.TASKS))
+                spec = spec_of(name)
                 results = {}
-                exp = Path(__file__).resolve().parent.parent / "experiments" / "ilt_recipe"
+                exp = Path(__file__).resolve().parent.parent / "experiments" / "task_binding"
                 for f in sorted(exp.glob("results_*.json")) if exp.exists() else []:
                     try:
                         d = json.loads(f.read_text("utf-8"))
-                        results[f.stem] = {k: d[k] for k in ("rows", "summary", "budget", "no_kb", "with_kb") if k in d}
+                        results[f.stem] = {k: d.get(k) for k in ("task", "set", "budget", "rows", "summary", "instances")}
                     except (OSError, ValueError):
                         pass
-                return self._json({"layouts": [{"name": n, "set": "train" if n in P.TRAIN else "test"} for n in P.LAYOUTS],
-                                   "recipe": {k: {"default": v[0], "low": v[1], "high": v[2]} for k, v in ilt.RECIPE.items()},
-                                   "optics": {**Optics().__dict__, **RC.OPTICS},
-                                   "knowledge": {"dS": {p: v["dS"] for p, v in kn["table"].items()},
-                                                 "sources": {p: v["sources"] for p, v in kn["table"].items()},
-                                                 "measured": kn["measured"], "text": kn["text"]},
+                sets = {**{n: "train" for n in P.TRAIN}, **{n: "test" for n in P.TEST + P.TEST2},
+                        **{n: "fresh" for n in P.TEST3}}
+                return self._json({"tasks": [{"name": n, "description": f().description} for n, f in TK.TASKS.items()],
+                                   "task": name, "description": spec.description,
+                                   "params": spec.params, "metrics": spec.metrics,
+                                   "layouts": [{"name": n, "set": sets.get(n, "other")} for n in P.LAYOUTS],
+                                   "optics": {**Optics().__dict__, **TK.FAST}, "knowledge": knowledge(spec),
                                    "results": results})
-            if parts[1] == "run" and method == "POST":
-                b = self._body()
+            b = self._body() if method == "POST" else {}
+            spec = spec_of(str(b.get("task") or q.get("task") or ""))
+            if sub == "run" and method == "POST":
                 lay = str(b.get("layout", ""))
                 if lay not in P.LAYOUTS:
                     raise HTTPError(400, "unknown layout")
-                recipe_in = b.get("recipe") or {}
+                params = {**spec.default(), **{k: v for k, v in (b.get("params") or {}).items() if k in spec.params}}
 
                 def work(progress):
-                    t = P.LAYOUTS[lay]()
-                    res = ilt.optimise(sim, t, recipe_in)
-                    ev = ilt.evaluate(sim, t, res["mask"])
-                    mask = res["mask"] > 0.5
-                    I = sim.intensity(mask.astype(float))
-                    base = ilt.no_opc(sim, t)
-                    return {"layout": lay, "n": int(t.shape[0]), "px": sim.optics.px, "threshold": sim.optics.threshold,
-                            "target": enc(t, True), "mask": enc(mask, True), "intensity": enc(I),
-                            "intensity_max": float(I.max()), "metrics": ev, "no_opc": base, "recipe": res["recipe"],
-                            "loss": [float(x) for x in res["loss"]], "seconds": res["seconds"]}
+                    r = TK.render(spec.name, lay, params)
+                    return {"task": spec.name, "layout": lay, "n": int(r["target"].shape[0]), "threshold": r["threshold"],
+                            "target": enc(r["target"], True), "mask": enc(r["mask"], True), "intensity": enc(r["intensity"]),
+                            "intensity_max": float(np.asarray(r["intensity"]).max()), "metrics": r["metrics"],
+                            "reference": r["reference"], "loss": r.get("loss", []), "params": params}
                 return self._json(app.submit("lab-run", user["name"], work), 202)
-            if parts[1] == "probe" and method == "POST":  # knowledge acquisition by simulation
+            if sub == "bind" and method == "POST":  # ground the task in the vocabulary, extend it, read the corpus
+                A.require(user, "admin")
+                from .compiler import llm_config
+                read = bool(b.get("read"))
+
+                def work(progress):
+                    cfg = llm_config(kb, None, None)
+                    progress("grounding (two independent readings)")
+                    bd = KT.ground(kb, spec, app.compiler, cfg)
+                    added = KT.extend(kb, spec, bd)
+                    if read:
+                        progress("reading the most relevant documents with the extended vocabulary")
+                        KT.read_for_task(kb, spec, bd, app.compiler, cfg, user["name"])
+                    KT.save_binding(kb, bd)
+                    return {"grounding": bd["grounding"], "agreement": bd["agreement"], "added": added, "read": bd.get("read")}
+                return self._json(app.submit("lab-bind", user["name"], work), 202)
+            if sub == "probe" and method == "POST":  # knowledge acquisition by measurement
                 A.require(user, "reviewer")
 
                 def work(progress):
-                    added = LK.ensure_binding(kb)
-                    ev = RC.Evaluator(0, on_progress=lambda n: progress(f"{n} simulations"))
-                    pr = RC.probe(ev)
-                    objs = LK.probe_objects(pr, RC.OPTICS)
-                    stored = [KO.admit(kb, o, user["name"], source="measured")["object"]["id"] for o in objs]
-                    cmp_ = LK.compare([o for o in KO.load_all(kb) if o.get("source") != "measured" and o["kind"] == "effect"],
-                                      [o for o in KO.load_all(kb) if o.get("source") == "measured"])
-                    return {"simulations": ev.count, "objects": stored, "binding_added": added, "compare": cmp_}
+                    bd = KT.load_binding(kb, spec.name) or KT.ground(kb, spec)
+                    ev = KT.Evaluator(spec, 0, on_progress=lambda n: progress(f"{n} evaluations"))
+                    pr = KT.probe(ev, spec)
+                    KT.save_probe(kb, spec.name, pr)
+                    objs = KT.measured_objects(spec, bd["grounding"], pr, {**Optics().__dict__, **TK.FAST})
+                    stored = []
+                    for o in objs:
+                        r = KO.admit(kb, o, user["name"], source="measured")
+                        if r["ok"]:
+                            stored.append(r["object"]["id"])
+                    text = KT.text_effects(kb, spec, bd["grounding"])
+                    au = KT.audit(text, {p: {m: v for m, v in ms.items() if m != "score"} for p, ms in pr["effects"].items()})
+                    return {"evaluations": ev.count, "objects": stored,
+                            "audit": {k: [f"{t['param']} -> {t['metric']} ({t['sign']:+d})" for t in v] for k, v in au.items()}}
                 return self._json(app.submit("lab-probe", user["name"], work), 202)
-            if parts[1] == "suggest" and method == "POST":  # knowledge-guided tuning on one layout
-                b = self._body()
+            if sub == "suggest" and method == "POST":  # instance-conditioned guided tuning on one layout
                 lay = str(b.get("layout", ""))
                 budget = max(2, min(12, int(b.get("budget", 6))))
                 if lay not in P.LAYOUTS:
                     raise HTTPError(400, "unknown layout")
+                pr = KT.load_probe(kb, spec.name)
+                if not pr:
+                    raise HTTPError(400, "no measured knowledge for this task yet: run 'Acquire knowledge by measurement'")
 
                 def work(progress):
-                    objs = KO.load_all(kb, ("approved", "proposed") if reviewer else "approved")
-                    kn = LK.table_from_objects(objs)
-                    ev = RC.Evaluator(0, on_progress=lambda n: progress(f"{n}/{budget + 1} simulations"))
-                    d = RC.s_default(ev, lay, 1)
-                    g = RC.s_guided(ev, lay, budget, kn["table"])
-                    return {"layout": lay, "budget": budget, "default_score": d["best"], "guided_score": g["best"],
-                            "recipe": g["recipe"], "trace": [float(x) for x in g["trace"]],
-                            "dS": {p: v["dS"] for p, v in kn["table"].items()}}
+                    bd = KT.load_binding(kb, spec.name) or {"grounding": {}}
+                    text = KT.text_effects(kb, spec, bd["grounding"]) if bd["grounding"] else []
+                    ev = KT.Evaluator(spec, 0, on_progress=lambda n: progress(f"{n}/{budget} evaluations"))
+                    g = KT.s_guided_conditioned(ev, spec, lay, budget, pr, text)
+                    return {"layout": lay, "budget": budget, "default_score": g["trace"][0], "guided_score": g["best"],
+                            "params": g["params"], "trace": [float(x) for x in g["trace"]], "neighbours": g["weights"],
+                            "table": g["table"],
+                            "evaluations": ev.count}
                 return self._json(app.submit("lab-suggest", user["name"], work), 202)
             raise HTTPError(404, "not found")
 
@@ -759,7 +810,7 @@ def make_handler(app: App):
             if head == "kc":
                 return self._kc(method, parts, user, reviewer, q)
             if head == "lab":
-                return self._lab(method, parts, user, reviewer)
+                return self._lab(method, parts, user, reviewer, q)
             if head == "jobs" and len(parts) == 2:
                 job = app.jobs.get(parts[1])
                 if job is None:
