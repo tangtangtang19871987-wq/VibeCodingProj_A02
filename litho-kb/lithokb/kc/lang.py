@@ -10,6 +10,9 @@
     Consistency[]                     stated effects vs effects computed from laws
     Pending[]                         conclusions that would follow if one more fact were known
     Laws[NA]  /  Symbols[]            what is known
+    Why["trade_off(R, DOF, NA)"]      the dependency graph upstream of a node, down to source quotes (+ Mermaid)
+    Impact[law-1c1e4e9c13] / Impact[NA]   everything that rests on an object or a symbol
+    Stale[]                           truth maintenance: objects verified against an older source version
 
 Names may be registry symbols or their aliases (Chinese or English): Evaluate[<Chinese name of resolution>, {...}] works.
 """
@@ -101,7 +104,8 @@ def parse(q: str):
     return v
 
 
-HEADS = ("Evaluate", "Solve", "D", "Chain", "TradeOffs", "Explain", "Check", "Consistency", "Pending", "Laws", "Symbols")
+HEADS = ("Evaluate", "Solve", "D", "Chain", "TradeOffs", "Explain", "Check", "Consistency", "Pending", "Laws", "Symbols",
+         "Why", "Impact", "Stale", "Graph")
 
 
 def run(engine: Engine, q: str) -> dict:
@@ -138,6 +142,20 @@ def run(engine: Engine, q: str) -> dict:
     if head == "Check":
         return {"head": head, "results": engine.check(a[0] or {}, a[1] or {}),
                 "conflicts": engine.constraint_conflicts()}
+    if head in ("Why", "Impact", "Stale", "Graph"):
+        from . import ir
+        g = ir.build(engine.kb, engine=engine)
+        if head == "Stale":
+            return {"head": head, **ir.stale(engine.kb, g)}
+        ref = str(a[0] or "")
+        nid = g.resolve(ref) or g.resolve(engine.reg.resolve(ref) or "")
+        if nid is None:
+            raise KCError(f"{head}: no node {ref!r} (an object id, a symbol, or a fact such as trade_off(R, DOF, NA))")
+        if head == "Why":
+            return {"head": head, "node": nid, "tree": g.why(nid), "mermaid": g.mermaid(nid)}
+        if head == "Impact":
+            return {"head": head, "node": nid, "impact": g.impact(nid)}
+        return {"head": head, "node": nid, "mermaid": g.mermaid(nid)}
     if head == "Laws":
         s = engine.reg.resolve(a[0]) if a[0] else None
         laws = [x for x in engine.laws if s is None or s == x["defines"] or s in x["inputs"]]

@@ -267,6 +267,35 @@ class TestReadThenWriteAgreement(KCBase):
         self.assertIn("agree", nodes)
 
 
+class TestIRGraph(KCBase):
+    def test_why_impact_and_truth_maintenance(self):
+        from lithokb.kc import ir
+        self.base()
+        g = ir.build(self.kb)
+        t = "fact:trade_off(R, DOF, NA)"
+        self.assertIn(t, g.nodes)
+        why = g.why(t)
+        flat = __import__("json").dumps(why)
+        self.assertIn("src:opt/basics.md#L5", flat)   # down to the cited lines of both laws
+        self.assertIn("src:opt/basics.md#L9", flat)
+        self.assertIn("flowchart TD", g.mermaid(t))
+        law_r = next(o["id"] for o in O.load_all(self.kb) if o.get("defines") == "R")
+        imp = g.impact(f"obj:{law_r}")
+        self.assertIn(t, imp["fact"])                       # the trade-off rests on the Rayleigh law
+        self.assertNotIn("fact:decreases(NA, DOF)", imp["fact"])  # the DOF law's facts do not
+        # rejecting the law removes exactly what rested on it
+        O.decide(self.kb, law_r, "admin", "reject", "test")
+        g2 = ir.build(self.kb)
+        self.assertNotIn(t, g2.nodes)
+        self.assertIn("fact:decreases(NA, DOF)", g2.nodes)
+        # a source change makes the objects verified against the old version stale, with their facts
+        self.assertEqual(ir.stale(self.kb)["stale_objects"], [])
+        S.put(self.kb, "rev", [{"path": "opt/basics.md", "text": DOC.replace("ArF uses 193 nm.", "ArF uses 193.4 nm.")}])
+        st = ir.stale(self.kb)
+        self.assertEqual(st["changed_sources"], ["opt/basics.md"])
+        self.assertTrue(st["stale_objects"] and "fact:decreases(NA, DOF)" in st["stale_facts"])
+
+
 class TestAskIntegration(KCBase):
     def test_question_with_numbers_is_computed_and_reaches_the_answer_prompt(self):
         from test_lkb import user
