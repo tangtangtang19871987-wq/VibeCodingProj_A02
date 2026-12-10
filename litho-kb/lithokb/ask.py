@@ -492,6 +492,14 @@ class Asker:
                 if not kc["text"]:
                     return {}
                 run["computed"] = {"symbols": kc["symbols"], "items": kc["items"]}
+                # a computational question (it names approved quantities and gives numbers): the engine also answers
+                # it independently through NL -> IR queries, to cross-check the model's answer afterwards
+                if re.search(r"\d", question) and (features or {}).get("cross_check", True):
+                    try:
+                        from .kc import nlq
+                        run["computed"]["nlq"] = nlq.answer(self.kb, self.comp, run, cfg, question)
+                    except Exception as e:  # noqa: BLE001
+                        run["computed"]["nlq"] = {"status": "abstained", "reason": f"{type(e).__name__}: {e}"[:200]}
                 mark(run, "ask", "compute", items=len(kc["items"]))
                 return {"ans_user": st["ans_user"] + "\n\n# Computed knowledge\n" + kc["text"]}
 
@@ -604,6 +612,9 @@ class Asker:
                     gap = Issues(self.kb).create(user["name"], "gap", question[:120], run["answer"]["gaps"],
                                                  cards=used, sources=run["sources"], origin={"kind": "query", "run": rid})
                     run["gap_issue"] = gap["id"]
+                if (run.get("computed") or {}).get("nlq"):
+                    from .kc.nlq import cross_check
+                    run["cross_check"] = cross_check(ans.get("answer_md", ""), run["computed"]["nlq"])
                 mark(run, "ask", "verify", evidence=len(ev))
                 return {}
 

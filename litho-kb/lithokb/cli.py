@@ -111,6 +111,19 @@ def _kc(kb, cards, me, args):
         from .kc.induce import Inducer
         return _out(Inducer(kb, Compiler(kb, cards)).run(me["name"], llm_config(kb, args.backend, args.model),
                                                          args.name, a or None, limit_batches=args.limit), args)
+    if op == "ask":  # natural language -> IR queries -> computed answer, or abstention
+        from .compiler import llm_config, new_run_id
+        from .kc import nlq
+        comp = Compiler(kb, cards)
+        run = {"id": new_run_id(), "kind": "kc-ask", "by": me["name"], "question": " ".join(a), "timeline": []}
+        r = nlq.answer(kb, comp, run, llm_config(kb, args.backend, args.model), " ".join(a))
+        run.update(status="done", result=r)
+        comp._save_run(run)
+        if args.json:
+            return _out(r, args)
+        print(r.get("answer_md") or f"ABSTAINED: {r.get('reason')}")
+        print("queries:", r.get("queries"), "errors:", r.get("errors", []))
+        return None
     if op == "typeinfer":  # dimensions implied by laws and values; then re-validate (exposes conflations)
         A.require(me, "admin")
         from .kc import typeinfer as TI
@@ -306,7 +319,7 @@ def main(argv=None) -> None:
     s = sub.add_parser("kc", help="knowledge computation: status | formalize [PATHS] | list | show ID | approve|reject ID [-m] | "
                                   "q 'Evaluate[R, {NA -> 0.55, k1 -> 0.3, lambda -> 13.5 nm}]' | review | registry")
     s.add_argument("op", choices=["status", "formalize", "list", "show", "approve", "reject", "q", "review", "registry",
-                                  "induce", "packs", "pack-approve", "typeinfer", "bridges"])
+                                  "induce", "packs", "pack-approve", "typeinfer", "bridges", "ask"])
     s.add_argument("--name", default="induced", help="induce: name of the induced domain pack")
     s.add_argument("args", nargs="*")
     s.add_argument("-m", "--message", default="")

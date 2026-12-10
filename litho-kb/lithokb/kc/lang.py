@@ -1,6 +1,7 @@
 """A small Wolfram-style query language over computable knowledge: the query is itself an expression.
 
     Evaluate[R, {NA -> 0.55, k1 -> 0.3}, {technology -> EUV}]   value of R, with every step and source
+    Ratio[DOF, {NA -> 0.55}, {NA -> 0.33}]   DOF(a) / DOF(b); unbound symbols cancel symbolically
     Solve[NA]                         every approved law rearranged for NA
     D[DOF, NA]                        sensitivity: dDOF/dNA, sign, elasticity (through chained laws)
     Chain[F, m]                       chain rule along the dataflow from m to F
@@ -44,8 +45,9 @@ class _P:
     def __init__(self, toks):
         self.t, self.i = toks, 0
 
-    def peek(self):
-        return self.t[self.i] if self.i < len(self.t) else ("end", "")
+    def peek(self, k: int = 0):
+        j = self.i + k
+        return self.t[j] if j < len(self.t) else ("end", "")
 
     def take(self, v=None):
         tok = self.peek()
@@ -70,7 +72,9 @@ class _P:
         if k == "num":
             self.take()
             unit = []
-            while self.peek()[0] == "w":
+            while self.peek()[0] in ("w", "num") and self.peek()[1] != "->":  # "13.5 nm", "0.55 1" (unit 1)
+                if self.peek()[0] == "w" and self.peek(1)[0] == "->":
+                    break
                 unit.append(self.take()[1])
             return [float(v), " ".join(unit)] if unit else float(v)
         if k == "str":
@@ -90,7 +94,10 @@ class _P:
             if self.peek()[0] == "->":
                 self.take()
                 return ("rule", v, self.value())
-            return v
+            words = [v]  # multi-word values: {technology -> High-NA EUV}
+            while self.peek()[0] in ("w", "num") and self.peek(1)[0] != "->":
+                words.append(self.take()[1])
+            return " ".join(words)
         raise KCError(f"unexpected {v or 'end of query'!r}")
 
 
@@ -104,7 +111,7 @@ def parse(q: str):
     return v
 
 
-HEADS = ("Evaluate", "Solve", "D", "Chain", "TradeOffs", "Explain", "Check", "Consistency", "Pending", "Laws", "Symbols",
+HEADS = ("Evaluate", "Ratio", "Solve", "D", "Chain", "TradeOffs", "Explain", "Check", "Consistency", "Pending", "Laws", "Symbols",
          "Why", "Impact", "Stale", "Graph", "Bridges")
 
 
@@ -117,8 +124,25 @@ def run(engine: Engine, q: str) -> dict:
             raise KCError(f"{head}: expected a quantity name, got {x!r}")
         return x
 
+    def split(bind, scope):
+        """Bindings as the model writes them: scope keys inside the bindings move to the scope; values that are
+        not numbers ("unchanged", a nested query) are ignored, so the symbol is left to laws and values."""
+        bind, scope = dict(bind or {}), dict(scope or {})
+        keys = set(engine.reg.data.get("scope_keys", {}))
+        for k in list(bind):
+            if engine.reg.scope_key(k) in keys and k not in engine.reg.symbols:
+                scope[engine.reg.scope_key(k)] = bind.pop(k)
+            elif isinstance(bind[k], (tuple, str)) and not re.match(r"^\s*-?\d", str(bind[k]) if isinstance(bind[k], str) else ""):
+                bind.pop(k)
+        return bind, scope
+
     if head == "Evaluate":
-        return {"head": head, **engine.evaluate(name(a[0]), a[1] or {}, a[2] or {})}
+        b, sc = split(a[1], a[2])
+        return {"head": head, **engine.evaluate(name(a[0]), b, sc)}
+    if head == "Ratio":  # Ratio[Q, bindings A, bindings B, scope]; a scope inside A or B applies to that side
+        b1, sc1 = split(a[1], a[3])
+        b2, sc2 = split(a[2], a[3])
+        return {"head": head, **engine.ratio(name(a[0]), b1, b2, sc1, sc2)}
     if head == "Solve":
         return {"head": head, "solutions": engine.solve(name(a[0]), a[1])}
     if head == "D":

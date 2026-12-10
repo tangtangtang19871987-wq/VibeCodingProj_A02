@@ -276,6 +276,14 @@ def _mock(system: str, user: str) -> LLMResult:
         text, note = _mock_topics(user)
     elif "[[LKB:INDEX]]" in system:
         text, note = _mock_index(user)
+    elif "[[LKB:NLQ]]" in system:
+        q = re.search(r"<question>(.*?)</question>", user, re.S).group(1)
+        nums = {k: v.strip() for k, v in re.findall(r"\b(NA|k1|k2|lambda)\s*=\s*([\d.]+(?:\s*nm)?)", q)}
+        if "R" in re.findall(r"\b[A-Z]+\b", q) and nums:
+            text = "reasoning (mock)\nQUERIES:\nEvaluate[R, {" + ", ".join(f"{k} -> {v}" for k, v in nums.items()) + "}]"
+        else:
+            text = "reasoning (mock)\nABSTAIN: not a computational question for this vocabulary"
+        note = "query from question numbers"
     elif "[[LKB:INDUCE-READ]]" in system:
         text, note = "1. (mock) quantities noted.", "induction notes"
     elif "[[LKB:INDUCE]]" in system:

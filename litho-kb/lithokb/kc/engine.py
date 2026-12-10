@@ -134,25 +134,52 @@ class Engine:
             raise KCError(f"unknown quantity {target!r}")
         given = self._inp(bindings)
         steps, used = [], []
-        val = self._resolve(target, given, scope or {}, depth, steps, used, set())
+        # "what NA is needed for R = 10 nm": when a law links the target to what was given, solve it — do not
+        # return the target's stored value (observed: the approved EUV NA = 0.33 was returned instead of 0.405)
+        constrained = any(target in ([l_["defines"]] + l_["inputs"]) and (set([l_["defines"]] + l_["inputs"]) & set(given))
+                          for l_ in self.laws)
+        val = self._resolve(target, given, scope or {}, depth, steps, used, set(), skip_value=constrained)
         if val is None:
             missing = self._missing(target, given, scope or {})
             raise KCError(f"cannot compute {target}: no value for {', '.join(missing) or 'its inputs'} "
                           f"(give them as bindings, or approve values in a compatible scope)")
-        return {"target": target, **self._fmt(val, target), "si": val, "steps": steps,
-                "used": list(dict.fromkeys(used)), "scope": scope or {}}
+        out = {"target": target, **self._fmt(val, target), "si": val, "steps": steps,
+               "used": list(dict.fromkeys(used)), "scope": scope or {}}
+        # a computed value outside the quantity's plausible range is reported as infeasible, not as an answer
+        # (observed: NA = 2.9 "needed" for R = 20 nm with ArF and k1 = 0.3)
+        warn = self.range_warning(target, val)
+        if warn:
+            out["infeasible"] = warn
+        return out
+
+    def range_warning(self, symbol: str, si: float) -> str:
+        spec = self.reg.symbols.get(symbol, {})
+        kind = self.reg.data["kinds"].get(spec.get("kind"), {})
+        rng = spec.get("range") or kind.get("range")
+        if kind.get("positive") and si <= 0:
+            return f"{symbol} must be positive; the computed value is {si:g}"
+        if rng and not (float(rng[0]) <= si <= float(rng[1])):
+            return f"{symbol} = {si:.4g} is outside its physical range {rng}: no such configuration exists"
+        return ""
 
     def _value_obj(self, symbol, scope):
+        """An approved value usable in `scope`: an unscoped value anywhere; a scoped value only when the query
+        names a compatible scope that shares a key with it. Observed: with no scope given, the EUV value
+        NA = 0.33 was used instead of computing NA from the n and theta the question gave."""
+        scope = scope or {}
         for o in self.values:
-            if o["symbol"] == symbol and O.compatible(o.get("scope"), scope):
+            vs = o.get("scope") or {}
+            if o["symbol"] != symbol:
+                continue
+            if not vs or (O.compatible(vs, scope) and set(vs) & set(scope)):
                 return o
         return None
 
-    def _resolve(self, target, given, scope, depth, steps, used, visiting):
+    def _resolve(self, target, given, scope, depth, steps, used, visiting, skip_value=False):
         if target in given:
             steps.append({"step": "given", "symbol": target, **self._fmt(given[target], target)})
             return given[target]
-        vo = self._value_obj(target, scope)
+        vo = None if skip_value else self._value_obj(target, scope)
         if vo:
             used.append(vo["id"])
             steps.append({"step": "value", "symbol": target, "object": vo["id"], **self._fmt(vo["si"], target),
@@ -207,6 +234,52 @@ class Engine:
             if target == law["defines"]:
                 out += [s for s in law["inputs"] if s not in given and not self._value_obj(s, scope)]
         return list(dict.fromkeys(out))
+
+    # ------------------------------------------------------------------ ratio (symbolic: unknowns cancel)
+    def ratio(self, target: str, a: dict, b: dict, scope: dict | None = None, scope_b: dict | None = None) -> dict:
+        """target(a) / target(b): the target composed down to base symbols, the two binding sets substituted;
+        symbols that are not bound cancel where the law allows (DOF ratio for two NAs needs neither k2 nor
+        lambda). Unbound symbols that do not cancel are filled from approved values in `scope`."""
+        S_ = X.sp()
+        target = target if target in self.reg.symbols else (self.reg.resolve(target) or target)
+        ga, gb = self._inp(a), self._inp(b)
+        sa, sb = dict(scope or {}), dict(scope_b if scope_b is not None else (scope or {}))
+        if ga == gb and sa == sb:
+            # observed: both sides identical after the model wrote the difference only as a scope → "1.0"
+            raise KCError("the two sides of the ratio are identical: give each side its own values or scope")
+        e = self.sym(target)
+        path = []
+        for _ in range(4):  # substitute defining laws until the bound symbols appear
+            hit = False
+            for s in list(e.free_symbols):
+                if str(s) in ga or str(s) in gb:
+                    continue
+                for law in sorted(self.laws, key=lambda l_: (len(l_.get("scope") or {}), l_["id"])):
+                    if law["defines"] == str(s) and not law.get("operators") and O.compatible(law.get("scope"), sa) \
+                            and O.compatible(law.get("scope"), sb):
+                        e = e.subs(s, self.sp_law(law)[1])
+                        path.append(law["id"])
+                        hit = True
+                        break
+            if not hit:
+                break
+        ea = e.subs({self.sym(k): v for k, v in ga.items()})
+        eb = e.subs({self.sym(k): v for k, v in gb.items()})
+        r = S_.simplify(ea / eb)
+        if (r.free_symbols or sa != sb) and (sa or sb):  # fill from approved values, per side and scope
+            fa, fb = {}, {}
+            for m in sorted(str(x) for x in (ea.free_symbols | eb.free_symbols if sa != sb else r.free_symbols)):
+                for side, sc, fill in (("a", sa, fa), ("b", sb, fb)):
+                    vo = self._value_obj(m, sc)
+                    if vo:
+                        fill[self.sym(m)] = vo["si"]
+                        path.append(vo["id"])
+            r = S_.simplify(ea.subs(fa) / eb.subs(fb))
+        if r.free_symbols:
+            raise KCError(f"the ratio of {target} still depends on {', '.join(sorted(map(str, r.free_symbols)))}")
+        return {"target": target, "ratio": float(r), "expression": f"{target} = {S_.sstr(e)}",
+                "a": a, "b": b, "scope_a": sa, "scope_b": sb, "laws": path,
+                "reading": f"{target}({a or sa}) / {target}({b or sb}) = {float(r):.4g}"}
 
     # ------------------------------------------------------------------ solve
     def solve(self, target: str, law_id: str | None = None) -> list[dict]:

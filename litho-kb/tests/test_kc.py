@@ -358,6 +358,47 @@ class TestTypeInferenceAndBridges(KCBase):
         self.assertEqual(b, {"ell"})   # lam and NA are shared within one topic: not bridges
 
 
+class TestNaturalLanguageQueries(KCBase):
+    def test_compiled_queries_computed_or_abstained(self):
+        from lithokb.cards import Cards
+        from lithokb.compiler import Compiler
+        from lithokb.kc import nlq
+        self.base()
+        comp = Compiler(self.kb, Cards(self.kb))
+        cfg = {**self.kb.config["llm"], "backend": "mock"}
+        r = nlq.answer(self.kb, comp, {"id": "t1", "timeline": []}, cfg, "What is R for NA = 0.33, k1 = 0.4, lambda = 13.5 nm?")
+        self.assertEqual(r["status"], "computed", r)
+        self.assertIn("R = 16.3636 nm", r["answer_md"])
+        r2 = nlq.answer(self.kb, comp, {"id": "t2", "timeline": []}, cfg, "Who invented the stepper?")
+        self.assertEqual(r2["status"], "abstained")
+        self.assertEqual(nlq.parse_reply("think\nQUERIES:\nEvaluate[R, {NA -> 1}]\nnot a query"), (["Evaluate[R, {NA -> 1}]"], ""))
+
+    def test_cross_check(self):
+        from lithokb.kc.nlq import cross_check
+        res = {"status": "computed", "answer_md": "R = 16.3636 nm",
+               "results": [{"result": {"head": "Evaluate", "value": 16.3636, "si": 1.63636e-8}}]}
+        self.assertEqual(cross_check("R is about 16.36 nm.", res)["status"], "verified")
+        self.assertEqual(cross_check("R is about 12 nm.", res)["status"], "disagrees")
+        inf = {"status": "computed", "results": [{"result": {"head": "Evaluate", "infeasible": "NA = 2.9 is outside", "value": 2.9}}]}
+        self.assertEqual(cross_check("NA = 2.9 would be needed.", inf)["status"], "disagrees")
+        self.assertEqual(cross_check("This is impossible: NA would exceed 1.8.", inf)["status"], "verified")
+        self.assertEqual(cross_check("x", {"status": "abstained"})["status"], "not_computed")
+
+    def test_ratio_cancels_unknowns_and_infeasible_results_are_flagged(self):
+        self.base()
+        e = Engine(self.kb)
+        self.assertAlmostEqual(lang.run(e, "Ratio[DOF, {NA -> 0.55}, {NA -> 0.33}]")["ratio"], 0.36, places=4)
+        r = lang.run(e, "Evaluate[NA, {R -> 20 nm, k1 -> 0.3}, {technology -> ArF}]")
+        self.assertIn("outside its physical range", r["infeasible"])
+        # per-side scopes: R(EUV) / R(ArF) with the same k1 and NA is the wavelength ratio
+        self.assertAlmostEqual(lang.run(e, "Ratio[R, {technology -> EUV}, {technology -> ArF}]")["ratio"], 13.5 / 193, places=6)
+        with self.assertRaises(KCError):  # identical sides are an error, not "1.0"
+            lang.run(e, "Ratio[DOF, {}, {}]")
+        # a target linked by a law to what is given is solved, not looked up
+        self.assertAlmostEqual(lang.run(e, "Evaluate[lambda, {R -> 10 nm, k1 -> 0.3, NA -> 0.405}, {technology -> EUV}]")["value"],
+                               13.5, places=3)
+
+
 class TestAskIntegration(KCBase):
     def test_question_with_numbers_is_computed_and_reaches_the_answer_prompt(self):
         from test_lkb import user
