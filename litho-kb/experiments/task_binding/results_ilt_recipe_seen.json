@@ -1,0 +1,288 @@
+{
+ "task": "ilt_recipe",
+ "set": "seen",
+ "instances": [
+  "semi_dense_lines_192",
+  "isolated_line",
+  "comb",
+  "mixed",
+  "staggered_contacts",
+  "line_ends_gap64",
+  "lines_80_pitch256",
+  "contacts_64_pitch256",
+  "line_ends_gap40",
+  "elbows_narrow",
+  "comb_wide",
+  "t_junction_wide"
+ ],
+ "budget": 6,
+ "grounding": {
+  "step": [
+   "same",
+   "learning_rate"
+  ],
+  "momentum": [
+   "same",
+   "momentum_term"
+  ],
+  "iterations": [
+   "same",
+   "ilt_recipe_iterations"
+  ],
+  "beta": [
+   "same",
+   "ilt_recipe_beta"
+  ],
+  "resist_a": [
+   "same",
+   "ilt_recipe_resist_a"
+  ],
+  "tv": [
+   "same",
+   "reg_weight"
+  ],
+  "bin": [
+   "same",
+   "ilt_recipe_bin"
+  ],
+  "pw": [
+   "same",
+   "w"
+  ],
+  "pw_defocus": [
+   "same",
+   "ilt_recipe_pw_defocus"
+  ],
+  "epe_mean": [
+   "same",
+   "EPE"
+  ],
+  "epe_p95": [
+   "same",
+   "EPE"
+  ],
+  "pvb": [
+   "same",
+   "ilt_recipe_pvb"
+  ],
+  "mrc": [
+   "same",
+   "ilt_recipe_mrc"
+  ],
+  "complexity": [
+   "same",
+   "ilt_recipe_complexity"
+  ]
+ },
+ "agreement": {
+  "step": "2/2",
+  "momentum": "2/2",
+  "iterations": "task-local symbol",
+  "beta": "task-local symbol",
+  "resist_a": "task-local symbol",
+  "tv": "2/2",
+  "bin": "task-local symbol",
+  "pw": "2/2",
+  "pw_defocus": "task-local symbol",
+  "epe_mean": "2/2",
+  "epe_p95": "2/2",
+  "pvb": "task-local symbol",
+  "mrc": "task-local symbol",
+  "complexity": "task-local symbol"
+ },
+ "text_effects": [],
+ "probe_evaluations": 90,
+ "measured_stored": 23,
+ "measured_rejected": [],
+ "table": {
+  "step": {
+   "dS": 88.3124991259801,
+   "sources": [
+    "simulation"
+   ]
+  },
+  "momentum": {
+   "dS": 7.896149194458991,
+   "sources": [
+    "simulation"
+   ]
+  },
+  "iterations": {
+   "dS": 10.511727639053193,
+   "sources": [
+    "simulation"
+   ]
+  },
+  "beta": {
+   "dS": -7.411265858729349,
+   "sources": [
+    "simulation"
+   ]
+  },
+  "resist_a": {
+   "dS": -28.648438260803438,
+   "sources": [
+    "simulation"
+   ]
+  },
+  "tv": {
+   "dS": -51.85124374757227,
+   "sources": [
+    "simulation"
+   ]
+  },
+  "bin": {
+   "dS": -71.17905128684738,
+   "sources": [
+    "simulation"
+   ]
+  },
+  "pw": {
+   "dS": 9.063144164728795,
+   "sources": [
+    "simulation"
+   ]
+  },
+  "pw_defocus": {
+   "dS": null,
+   "sources": []
+  }
+ },
+ "dSdm": {
+  "epe_mean": 1.0000000000001674,
+  "epe_p95": 0.5000000000000913,
+  "pvb": 0.5000000000000783,
+  "mrc": 0.019999999999997603,
+  "complexity": 2.000000000000097
+ },
+ "audit": {
+  "agree": [],
+  "contradict": [],
+  "untested": []
+ },
+ "rows": {
+  "semi_dense_lines_192": {
+   "default": 27.241685946827523,
+   "random": 7.498434270892299,
+   "coordinate": 8.663105248184184,
+   "guided": 7.388252068204079,
+   "guided_conditioned": 7.388252068204079
+  },
+  "isolated_line": {
+   "default": 12.975513654341885,
+   "random": 6.771622913534695,
+   "coordinate": 4.364125835185092,
+   "guided": 4.522965785824111,
+   "guided_conditioned": 4.555591727889602
+  },
+  "comb": {
+   "default": 8.9228645559091,
+   "random": 8.689163746358684,
+   "coordinate": 7.261710619232166,
+   "guided": 6.244859774272583,
+   "guided_conditioned": 5.732675690491595
+  },
+  "mixed": {
+   "default": 15.146199737016701,
+   "random": 9.867705792510996,
+   "coordinate": 8.321775711995448,
+   "guided": 7.077609601871446,
+   "guided_conditioned": 6.847014574620322
+  },
+  "staggered_contacts": {
+   "default": 26.661466218028306,
+   "random": 19.444323072773543,
+   "coordinate": 12.214176779108078,
+   "guided": 9.3890277113083,
+   "guided_conditioned": 9.314413967473492
+  },
+  "line_ends_gap64": {
+   "default": 13.741048476206132,
+   "random": 7.993970898534202,
+   "coordinate": 8.1692677268681,
+   "guided": 4.465737927015666,
+   "guided_conditioned": 4.425385527637534
+  },
+  "lines_80_pitch256": {
+   "default": 69.61423855361429,
+   "random": 3.3641624840397917,
+   "coordinate": 45.054236079589494,
+   "guided": 3.3641624840397917,
+   "guided_conditioned": 3.3641624840397917
+  },
+  "contacts_64_pitch256": {
+   "default": 22.105158697936176,
+   "random": 33.98370367612353,
+   "coordinate": 22.105158697936176,
+   "guided": 9.998965103210221,
+   "guided_conditioned": 7.965143445820454
+  },
+  "line_ends_gap40": {
+   "default": 18.720138550762915,
+   "random": 7.194181020659823,
+   "coordinate": 7.361530453906551,
+   "guided": 6.38100860481021,
+   "guided_conditioned": 6.228577715395641
+  },
+  "elbows_narrow": {
+   "default": 13.676031774780444,
+   "random": 8.583800997647101,
+   "coordinate": 5.867116370674741,
+   "guided": 5.440219054798664,
+   "guided_conditioned": 5.504232856196677
+  },
+  "comb_wide": {
+   "default": 16.66819656984121,
+   "random": 6.005347928822496,
+   "coordinate": 5.401286545306249,
+   "guided": 5.229967533369593,
+   "guided_conditioned": 4.582426865043647
+  },
+  "t_junction_wide": {
+   "default": 15.43065538764911,
+   "random": 6.319060798580865,
+   "coordinate": 5.849383362821805,
+   "guided": 5.730147310936355,
+   "guided_conditioned": 5.534977174614677
+  }
+ },
+ "summary": {
+  "default": {
+   "mean": 21.741933176909484,
+   "vs_default": 0.0,
+   "wins_vs_random": 1,
+   "p_vs_random": 0.02099609375,
+   "wins_vs_coordinate": 0,
+   "p_vs_coordinate": 0.0009765625
+  },
+  "random": {
+   "mean": 10.476289800039837,
+   "vs_default": 0.40825428829976457,
+   "wins_vs_coordinate": 4,
+   "p_vs_coordinate": 0.1513671875
+  },
+  "coordinate": {
+   "mean": 11.719406119234009,
+   "vs_default": 0.47976559113349615,
+   "wins_vs_random": 8,
+   "p_vs_random": 0.1513671875
+  },
+  "guided": {
+   "mean": 6.269410246638419,
+   "vs_default": 0.63428908906181,
+   "wins_vs_random": 11,
+   "p_vs_random": 0.0009765625,
+   "wins_vs_coordinate": 11,
+   "p_vs_coordinate": 0.00146484375
+  },
+  "guided_conditioned": {
+   "mean": 5.953571174785626,
+   "vs_default": 0.6528567814865969,
+   "wins_vs_random": 11,
+   "p_vs_random": 0.0009765625,
+   "wins_vs_coordinate": 11,
+   "p_vs_coordinate": 0.0009765625
+  }
+ },
+ "seconds": 505.3960647583008
+}

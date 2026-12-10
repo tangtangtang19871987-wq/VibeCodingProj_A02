@@ -1,0 +1,288 @@
+{
+ "task": "ilt_recipe",
+ "set": "fresh",
+ "instances": [
+  "random_clip_1000",
+  "random_clip_1001",
+  "random_clip_1002",
+  "random_clip_1003",
+  "random_clip_1004",
+  "random_clip_1005",
+  "random_clip_1006",
+  "random_clip_1007",
+  "random_clip_1008",
+  "random_clip_1009",
+  "random_clip_1010",
+  "random_clip_1011"
+ ],
+ "budget": 6,
+ "grounding": {
+  "step": [
+   "same",
+   "learning_rate"
+  ],
+  "momentum": [
+   "same",
+   "momentum_term"
+  ],
+  "iterations": [
+   "same",
+   "ilt_recipe_iterations"
+  ],
+  "beta": [
+   "same",
+   "ilt_recipe_beta"
+  ],
+  "resist_a": [
+   "same",
+   "ilt_recipe_resist_a"
+  ],
+  "tv": [
+   "same",
+   "reg_weight"
+  ],
+  "bin": [
+   "same",
+   "ilt_recipe_bin"
+  ],
+  "pw": [
+   "same",
+   "w"
+  ],
+  "pw_defocus": [
+   "same",
+   "ilt_recipe_pw_defocus"
+  ],
+  "epe_mean": [
+   "same",
+   "EPE"
+  ],
+  "epe_p95": [
+   "same",
+   "EPE"
+  ],
+  "pvb": [
+   "same",
+   "ilt_recipe_pvb"
+  ],
+  "mrc": [
+   "same",
+   "ilt_recipe_mrc"
+  ],
+  "complexity": [
+   "same",
+   "ilt_recipe_complexity"
+  ]
+ },
+ "agreement": {
+  "step": "2/2",
+  "momentum": "2/2",
+  "iterations": "task-local symbol",
+  "beta": "task-local symbol",
+  "resist_a": "task-local symbol",
+  "tv": "2/2",
+  "bin": "task-local symbol",
+  "pw": "2/2",
+  "pw_defocus": "task-local symbol",
+  "epe_mean": "2/2",
+  "epe_p95": "2/2",
+  "pvb": "task-local symbol",
+  "mrc": "task-local symbol",
+  "complexity": "task-local symbol"
+ },
+ "text_effects": [],
+ "probe_evaluations": 90,
+ "measured_stored": 23,
+ "measured_rejected": [],
+ "table": {
+  "step": {
+   "dS": 88.3124991259801,
+   "sources": [
+    "simulation"
+   ]
+  },
+  "momentum": {
+   "dS": 7.896149194458991,
+   "sources": [
+    "simulation"
+   ]
+  },
+  "iterations": {
+   "dS": 10.511727639053193,
+   "sources": [
+    "simulation"
+   ]
+  },
+  "beta": {
+   "dS": -7.411265858729349,
+   "sources": [
+    "simulation"
+   ]
+  },
+  "resist_a": {
+   "dS": -28.648438260803438,
+   "sources": [
+    "simulation"
+   ]
+  },
+  "tv": {
+   "dS": -51.85124374757227,
+   "sources": [
+    "simulation"
+   ]
+  },
+  "bin": {
+   "dS": -71.17905128684738,
+   "sources": [
+    "simulation"
+   ]
+  },
+  "pw": {
+   "dS": 9.063144164728795,
+   "sources": [
+    "simulation"
+   ]
+  },
+  "pw_defocus": {
+   "dS": null,
+   "sources": []
+  }
+ },
+ "dSdm": {
+  "epe_mean": 1.0000000000001674,
+  "epe_p95": 0.5000000000000913,
+  "pvb": 0.5000000000000783,
+  "mrc": 0.019999999999997603,
+  "complexity": 2.000000000000097
+ },
+ "audit": {
+  "agree": [],
+  "contradict": [],
+  "untested": []
+ },
+ "rows": {
+  "random_clip_1000": {
+   "default": 7.085764482551813,
+   "random": 8.057895590068183,
+   "coordinate": 6.462051733766993,
+   "guided": 5.999798124003184,
+   "guided_conditioned": 5.462425872472158
+  },
+  "random_clip_1001": {
+   "default": 32.06261005561156,
+   "random": 29.257134727962832,
+   "coordinate": 29.60286392638494,
+   "guided": 30.067950854285172,
+   "guided_conditioned": 28.85927997271133
+  },
+  "random_clip_1002": {
+   "default": 10.828310271239443,
+   "random": 7.277003602665641,
+   "coordinate": 6.719229472101041,
+   "guided": 6.016249743627347,
+   "guided_conditioned": 5.745187236378644
+  },
+  "random_clip_1003": {
+   "default": 9.524441439698457,
+   "random": 6.506280921247789,
+   "coordinate": 5.2541310835519655,
+   "guided": 5.529830183413173,
+   "guided_conditioned": 5.187714440824127
+  },
+  "random_clip_1004": {
+   "default": 35.29618749836322,
+   "random": 31.746130154212448,
+   "coordinate": 32.20107728556067,
+   "guided": 33.013656105715995,
+   "guided_conditioned": 32.614949379337865
+  },
+  "random_clip_1005": {
+   "default": 12.319758522974741,
+   "random": 12.260539733245977,
+   "coordinate": 8.965055840314125,
+   "guided": 10.656862482237418,
+   "guided_conditioned": 9.587227061360869
+  },
+  "random_clip_1006": {
+   "default": 10.841208947782915,
+   "random": 13.487496588684662,
+   "coordinate": 9.83462247942148,
+   "guided": 8.09550202717103,
+   "guided_conditioned": 10.089751783080331
+  },
+  "random_clip_1007": {
+   "default": 12.718576408058649,
+   "random": 8.270626035948132,
+   "coordinate": 6.4767531062407215,
+   "guided": 6.654808205684709,
+   "guided_conditioned": 8.294791493154174
+  },
+  "random_clip_1008": {
+   "default": 11.227729859927202,
+   "random": 8.365838747632953,
+   "coordinate": 6.087613253979788,
+   "guided": 5.901878287889812,
+   "guided_conditioned": 6.030719074027595
+  },
+  "random_clip_1009": {
+   "default": 13.072459253931772,
+   "random": 14.118667477659095,
+   "coordinate": 10.803548788546598,
+   "guided": 10.2399591617194,
+   "guided_conditioned": 10.29553710321368
+  },
+  "random_clip_1010": {
+   "default": 16.167552968175247,
+   "random": 16.431551502781094,
+   "coordinate": 16.167552968175247,
+   "guided": 10.735836857314224,
+   "guided_conditioned": 10.735836857314224
+  },
+  "random_clip_1011": {
+   "default": 12.078545482116573,
+   "random": 14.306957256754139,
+   "coordinate": 6.856188193131542,
+   "guided": 9.878331677359975,
+   "guided_conditioned": 11.052328911648312
+  }
+ },
+ "summary": {
+  "default": {
+   "mean": 15.268595432535966,
+   "vs_default": 0.0,
+   "wins_vs_random": 5,
+   "p_vs_random": 0.1513671875,
+   "wins_vs_coordinate": 0,
+   "p_vs_coordinate": 0.0009765625
+  },
+  "random": {
+   "mean": 14.17384352823858,
+   "vs_default": 0.06501735779192551,
+   "wins_vs_coordinate": 2,
+   "p_vs_coordinate": 0.0048828125
+  },
+  "coordinate": {
+   "mean": 12.11922401093126,
+   "vs_default": 0.24999247605506747,
+   "wins_vs_random": 10,
+   "p_vs_random": 0.0048828125
+  },
+  "guided": {
+   "mean": 11.899221975868452,
+   "vs_default": 0.2681748696417247,
+   "wins_vs_random": 10,
+   "p_vs_random": 0.0048828125,
+   "wins_vs_coordinate": 6,
+   "p_vs_coordinate": 0.90966796875
+  },
+  "guided_conditioned": {
+   "mean": 11.996312432126942,
+   "vs_default": 0.25540723223463974,
+   "wins_vs_random": 10,
+   "p_vs_random": 0.00341796875,
+   "wins_vs_coordinate": 7,
+   "p_vs_coordinate": 0.7333984375
+  }
+ },
+ "seconds": 531.383303642273
+}

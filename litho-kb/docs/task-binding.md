@@ -56,4 +56,48 @@ A task supplies only what any tunable program has: a `TaskSpec` with
 
 ## Results
 
-RESULTS_PLACEHOLDER
+Grounding on the user's course corpus, with no per-task rules (glm-5.3-flash, about $0.001 per task):
+- **ILT recipe.** Recovered the old hand mapping: step -> `learning_rate`, momentum -> `momentum_term`,
+  tv -> `reg_weight`, both EPE metrics -> `EPE`. One wrong link remains: pw -> `w` (an evaluation-point weight).
+- **Exposure settings.** na -> `NA`, EPE -> `EPE`. The sigma links were abstained (the readings disagreed);
+  relative dose was rejected by the dimension gate.
+- Before the "same" wording was tightened (one general sentence, not case rules), the readings agreed on wrong
+  links such as pvb = `PW` and mrc = `mask_cost`. Agreement between readings does not catch systematic errors;
+  the dimension gate and the measurement audit are the checks that do.
+
+Text knowledge: after vocabulary extension and targeted reading of 5 documents per task ($0.07), the corpus yields
+**no signed path from any parameter to any metric** for either task. The documents discuss the optimiser knobs only
+through intermediate notions ("too large a learning rate causes oscillation", "momentum speeds up convergence"),
+most of them confirmed by only one of three readings. All guidance below therefore comes from measurement. This
+is a property of the corpus, reported rather than patched.
+
+Benchmark (`experiments/task_binding/run.py`; budget 6 evaluations per layout; 12 layouts per set; p = exact
+Wilcoxon signed-rank test, two-sided):
+
+| Task / layouts | random | coordinate | guided (averaged) | guided (conditioned) |
+|---|---|---|---|---|
+| exposure, fresh clips | −17 % | −19 % | −12 %; loses to random 10/12 | **−26 %; wins 11/12 vs random and vs coordinate, p = 0.001 / 0.001** |
+| exposure, hand-made test set | −28 % | −32 % | −30 %; loses to random 10/12 | **−45 %; wins 9/12 vs both, p = 0.04 / 0.004** |
+| ILT recipe, fresh clips | −7 % | −25 % | −27 %; 10/12 vs random (p = 0.005), 6/12 vs coordinate (p = 0.91) | −26 %; 10/12 vs random (p = 0.003), 7/12 vs coordinate (p = 0.73) |
+| ILT recipe, hand-made test set | −41 % | −48 % | **−63 %; 11/12 vs both, p = 0.001** | **−65 %; 11/12 vs both, p = 0.001** |
+
+(Percentages: mean relative improvement over the defaults.)
+
+Reading:
+- **The generic pipeline reproduces the earlier ILT result without the hand-written bridge** on the hand-made test
+  set, where it is significantly better than blind search.
+- **On fresh, procedurally generated clips, ILT guidance only ties coordinate search.** The earlier claim does not
+  generalise to every layout family: on these clips the defaults are already better and the gains are smaller.
+- **Averaged knowledge can be worse than none** (exposure: the sign of the NA effect flips between layouts, so
+  averaged knowledge leaves out the most important knob and spends the budget on a weak direction). **Knowledge
+  conditioned on the instance** fixes this with no designed features, and it is the best or tied-best strategy in
+  every row.
+
+## Limits
+
+- One simulator (scalar Abbe, threshold resist); two tasks; 12 layouts per set.
+- The fresh clips were generated after the method was designed. They are held out from design, but come from one
+  generator.
+- Conditioning uses six training layouts; more training instances should sharpen it, which is not yet measured.
+- The grounding still makes errors (pw -> `w`). Here they import no knowledge, because no text path exists, but in
+  a richer corpus they would. The audit reports contradictions but does not yet cut the link automatically.
